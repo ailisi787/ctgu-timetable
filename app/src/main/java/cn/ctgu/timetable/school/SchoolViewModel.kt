@@ -131,13 +131,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(busy = true, error = null, status = "登录成功，正在读取学期…")
         worker.execute {
             try {
+                // 不再用探测请求决定是否登录：刚登录时 WAF Cookie 可能还没就绪，
+                // 先保存会话进入主界面，同步失败会在主界面提示并自动重新预热。
                 val probe = SchoolApi(fresh)
-                if (!probe.sessionAlive()) {
-                    publish(ticket) {
-                        it.copy(busy = false, signedIn = false, error = "网页登录还没完成，请等页面完全打开后再点「我已完成登录」。")
-                    }
-                    return@execute
-                }
                 schoolTermId = runCatching { probe.currentTermId() }.getOrNull()
                 epoch.commit(ticket) {
                     vault.save(fresh)

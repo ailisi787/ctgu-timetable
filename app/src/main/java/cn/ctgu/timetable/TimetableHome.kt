@@ -70,6 +70,8 @@ import cn.ctgu.timetable.school.CTGU_COOKIE_URL
 import cn.ctgu.timetable.school.CTGU_LOGIN_URL
 import cn.ctgu.timetable.school.CTGU_WARMUP_URL
 import com.kyant.backdrop.backdrops.layerBackdrop
+import cn.ctgu.timetable.liquid.LiquidBottomTab
+import cn.ctgu.timetable.liquid.LiquidBottomTabs
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import cn.ctgu.timetable.school.SchoolCourse
 import cn.ctgu.timetable.school.SchoolViewModel
@@ -421,17 +423,41 @@ private fun SignedInWorkspace(
                                     .padding(bottom = 92.dp)
                             )
                             if (!settings) {
-                                LiquidGlassBottomBar(
-                                    items = AppTab.entries.map { GlassTabItem(it.label, it.icon) },
-                                    selectedIndex = { AppTab.entries.indexOf(activeTab) },
-                                    onSelect = { activeTabName = AppTab.entries[it].name },
+                                // 官方 LiquidBottomTabs：长按/拖动会有液滴跟随和挤压反馈
+                                LiquidBottomTabs(
+                                    selectedTabIndex = { AppTab.entries.indexOfFirst { it.name == activeTabName }.coerceAtLeast(0) },
+                                    onTabSelected = { activeTabName = AppTab.entries[it].name },
                                     backdrop = glassBackdrop,
+                                    tabsCount = AppTab.entries.size,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .navigationBarsPadding()
                                         .padding(horizontal = 18.dp, vertical = 10.dp)
                                         .fillMaxWidth(),
-                                )
+                                ) {
+                                    val selected = AppTab.entries.indexOf(activeTab)
+                                    for (i in AppTab.entries.indices) {
+                                        val tab = AppTab.entries[i]
+                                        val isSelected = i == selected
+                                        LiquidBottomTab(
+                                            onClick = { activeTabName = tab.name },
+                                        ) {
+                                            Icon(
+                                                tab.icon,
+                                                contentDescription = tab.label,
+                                                tint = if (isSelected) palette.accent else palette.textMuted,
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                            Text(
+                                                tab.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSelected) palette.accent else palette.textMuted,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

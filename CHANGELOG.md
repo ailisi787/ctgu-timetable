@@ -1,5 +1,12 @@
 # 更新日志
 
+## v1.0.5
+
+- 底部导航移植官方 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的 `LiquidBottomTabs` / `LiquidBottomTab` / `DampedDragAnimation`：长按拖动时液滴跟手滑动、按压缩放与挤压形变。
+- 修复「登录后点同步被弹回登录页」：不再用一次探测请求决定登录成败，先进入主界面，失败时自动重新预热后重试。
+- 教务页签保持独立入口，学校网页在独立窗口打开。
+
+
 ## v1.0.4
 
 - 「教务」页签不再内嵌学校门户（部分机型上页面按钮点不动）：改为「打开教务网页 / 退出并重新登录」，网页在独立窗口打开，带返回、重新加载、重新登录。

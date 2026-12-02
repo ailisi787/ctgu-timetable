@@ -21,7 +21,7 @@
 - **成绩**：按学期分组展示，含总 GPA、已修学分、单科学分/绩点/平时与期末分项。
 - **考试**：日期、时间段、考场、座位号与倒计时。
 - **空教室**：校区 → 教学楼 → 教室两级浏览，展示每间教室 1—12 节的空闲/占用。
-- **液态玻璃底部导航**：基于 [kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）的折射/模糊引擎。
+- **液态玻璃底部导航**：移植 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)（Apache-2.0）的官方 `LiquidBottomTabs` 组件，支持长按拖动液滴。
 - **教务入口**：第五个页签提供「打开教务网页」与「退出并重新登录」，网页在独立窗口打开。
 
 ## 第一次使用
