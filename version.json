@@ -1,0 +1,11 @@
+{
+  "versionCode": 3,
+  "versionName": "1.0.2",
+  "minSupportedCode": 1,
+  "forceUpdate": false,
+  "apkSize": "",
+  "changelog": "空教室改为校区-楼栋-教室两级浏览，与学校页面一致；底部导航改为液态玻璃",
+  "apkUrl": "",
+  "githubApkUrl": "",
+  "releasePageUrl": ""
+}
