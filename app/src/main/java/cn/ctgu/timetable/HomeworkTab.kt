@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONArray
 
-private const val YUKETANG_HOME = "https://changjiang.yuketang.cn/v2/web/index"
+private const val YUKETANG_HOME = "https://changjiang.yuketang.cn/"
 private const val YUKETANG_HOST = "changjiang.yuketang.cn"
 
 private const val SCRAPE_SCRIPT = """
@@ -108,6 +108,15 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
         loggedIn = cookie.contains("sessionid") || cookie.contains("university_id")
     }
 
+    message?.let { text ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { message = null },
+            title = { Text("提示") },
+            text = { Text(text) },
+            confirmButton = { TextButton(onClick = { message = null }) { Text("知道了") } },
+        )
+    }
+
     if (showWeb) {
         Column(modifier.fillMaxSize().background(palette.bgPage)) {
             Row(
@@ -126,6 +135,15 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     textAlign = TextAlign.Center,
                     color = if (loggedIn) palette.textPrimary else palette.accent,
                 )
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(web?.url ?: YUKETANG_HOME))
+                            )
+                        }
+                    },
+                ) { Text("浏览器") }
                 TextButton(
                     onClick = {
                         val view = web ?: return@TextButton
@@ -160,6 +178,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        // 用标准 Chrome UA，避免雨课堂按“未知客户端”渲染空白
+                        settings.userAgentString = cn.ctgu.timetable.school.MOBILE_UA
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
@@ -167,6 +187,15 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         settings.allowContentAccess = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                                android.util.Log.i(
+                                    "YUKETANG",
+                                    "${message.messageLevel()} ${message.sourceId()}:${message.lineNumber()} ${message.message()}",
+                                )
+                                return true
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 view: WebView,
@@ -188,6 +217,15 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                             override fun onPageFinished(view: WebView, url: String?) {
                                 CookieManager.getInstance().flush()
                                 refreshLoginState()
+                                view.evaluateJavascript(
+                                    "(document.body&&document.body.innerText?document.body.innerText.length:-1).toString()"
+                                ) { len ->
+                                    android.util.Log.i("YUKETANG", "page=$url bodyTextLen=$len")
+                                    val n = len?.toIntOrNull() ?: -1
+                                    if (n in 0..40) {
+                                        message = "雨课堂网页没有正常加载，可以点右上角「浏览器」打开，或稍后重试。"
+                                    }
+                                }
                             }
 
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -300,14 +338,6 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
         }
     }
 
-    message?.let { text ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { message = null },
-            title = { Text("提示") },
-            text = { Text(text) },
-            confirmButton = { TextButton(onClick = { message = null }) { Text("知道了") } },
-        )
-    }
 }
 
 @Composable
