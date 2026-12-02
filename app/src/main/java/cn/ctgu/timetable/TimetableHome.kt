@@ -115,7 +115,10 @@ fun TimetableHome(model: SchoolViewModel) {
                     } else LoginPage(model, updateController)
                 }
                 AppUpdateOverlays(updateController)
-                if (state.signedIn) SessionWarmer()
+                if (state.signedIn) {
+                    // 遇到 403 时 warmupTick 变化，重新挂载预热页刷新 WAF Cookie
+                    key(state.warmupTick) { SessionWarmer() }
+                }
             }
         }
     }
@@ -260,6 +263,8 @@ private fun SignedInWorkspace(
                                         val portalActive = activeTab == AppTab.PORTAL
                                         PortalTab(
                                             visible = portalActive,
+                                            onOpenPortal = openPortal,
+                                            onRelogin = { model.logout() },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .zIndex(if (portalActive) 1f else 0f)
@@ -408,7 +413,10 @@ private fun SignedInWorkspace(
                             mainContent(
                                 Modifier
                                     .fillMaxSize()
-                                    .layerBackdrop(glassBackdrop)
+                                    .then(
+                                        // WebView 放进录制层在部分机型上会收不到点击，教务页签时跳过录制
+                                        if (activeTab == AppTab.PORTAL) Modifier else Modifier.layerBackdrop(glassBackdrop)
+                                    )
                                     .statusBarsPadding()
                                     .padding(bottom = 92.dp)
                             )
@@ -1106,7 +1114,8 @@ private fun SessionWarmer() {
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
-                visibility = android.view.View.INVISIBLE
+                // 用 alpha 而不是 INVISIBLE：不可见的 WebView 可能被判定为后台页面而暂停 JS
+                alpha = 0.01f
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.databaseEnabled = true

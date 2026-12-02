@@ -50,6 +50,7 @@ data class SchoolUiState(
     val backupPreview: BackupSummary? = null,
     val syncReview: SyncReview? = null,
     val termPrompt: TermStartPrompt? = null,
+    val warmupTick: Long = 0,
     val gradeReport: GradeReport? = null,
     val gradesLoading: Boolean = false,
     val gradesError: String? = null,
@@ -673,7 +674,11 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val message = if (e is SchoolFailure) e.message ?: "操作失败，请重试。"
             else "本次操作未完成，请重试。原有课表已保留。"
         approve(ticket, message)
-        publish(ticket) { it.copy(busy = false, error = message, status = "本次操作失败，本地课表保留。") }
+        val needsWarmup = message.contains("403")
+        publish(ticket) {
+            it.copy(busy = false, error = message, status = "本次操作失败，本地课表保留。",
+                warmupTick = if (needsWarmup) it.warmupTick + 1 else it.warmupTick)
+        }
     }
 
     private fun buildTermChoices(): List<SemesterChoice> {

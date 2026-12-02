@@ -1,13 +1,13 @@
 {
-  "versionCode": 4,
-  "versionName": "1.0.3",
+  "versionCode": 5,
+  "versionName": "1.0.4",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 空教室改为校区-教学楼-教室两级浏览
-2. 底部导航换成液态玻璃
-3. 修复冷启动后接口 403、退出登录未清网页登录态",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.0.3/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.0.3/ctgu-timetable-latest.apk",
+  "changelog": "1. 教务页签改为独立入口：打开教务网页、退出重登，解决内嵌页面按钮点不动
+2. 修复冷启动后接口 403（自动预热登录态并重试）
+3. 底部导航玻璃效果加强，低版本设备也有描边与阴影",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.0.4/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.0.4/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

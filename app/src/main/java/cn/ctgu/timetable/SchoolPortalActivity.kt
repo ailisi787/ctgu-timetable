@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import cn.ctgu.timetable.school.CTGU_LOGIN_URL
 
 class SchoolPortalActivity : ComponentActivity() {
     private lateinit var portal: WebView
@@ -124,6 +125,13 @@ class SchoolPortalActivity : ComponentActivity() {
                                 loading = true
                                 portal.loadUrl(SchoolPortalPolicy.HOME)
                             }) { Text("重新加载") }
+                            TextButton(onClick = {
+                                CookieManager.getInstance().removeAllCookies(null)
+                                CookieManager.getInstance().flush()
+                                problem = null
+                                loading = true
+                                portal.loadUrl(CTGU_LOGIN_URL)
+                            }) { Text("重新登录") }
                         }
                         Text(
                             "学校官方页面 · jwxt.ctgu.edu.cn",

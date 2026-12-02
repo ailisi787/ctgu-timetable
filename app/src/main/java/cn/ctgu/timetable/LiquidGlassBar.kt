@@ -2,6 +2,7 @@ package cn.ctgu.timetable
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -71,6 +73,7 @@ internal fun LiquidGlassBottomBar(
     BoxWithConstraints(
         modifier = modifier
             .height(64.dp)
+            .shadow(16.dp, capsule, clip = false)
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { capsule },
@@ -82,8 +85,13 @@ internal fun LiquidGlassBottomBar(
                 highlight = { Highlight.Default },
                 shadow = { Shadow() },
                 innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.35f) },
-                onDrawSurface = { drawRect(Color.White.copy(alpha = 0.28f)) },
+                onDrawSurface = {
+                    // 没有模糊/折射能力的老设备上，也靠淡淡的染色和描边保持"玻璃"观感
+                    drawRect(Color(0x1A2563EB))
+                    drawRect(Color.White.copy(alpha = 0.30f))
+                },
             )
+            .border(1.dp, Color.White.copy(alpha = 0.55f), capsule)
             .padding(6.dp),
     ) {
         val tabWidth = maxWidth / items.size
@@ -104,7 +112,10 @@ internal fun LiquidGlassBottomBar(
                     },
                     highlight = { Highlight.Default },
                     shadow = { Shadow() },
-                    onDrawSurface = { drawRect(Color.White.copy(alpha = 0.5f)) },
+                    onDrawSurface = {
+                        drawRect(Color(0x332563EB))
+                        drawRect(Color.White.copy(alpha = 0.45f))
+                    },
                 ),
         )
 
