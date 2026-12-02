@@ -105,7 +105,7 @@ fun LiquidBottomTabs(
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                pressedScale = 1.12f,
+                pressedScale = 1.03f,
                 onDragStarted = {},
                 onDragStopped = {
                     val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
@@ -174,7 +174,7 @@ fun LiquidBottomTabs(
 
         CompositionLocalProvider(
             LocalLiquidBottomTabScale provides {
-                lerp(1f, 1.08f, dampedDragAnimation.pressProgress)
+                lerp(1f, 1f, dampedDragAnimation.pressProgress)
             }
         ) {
             Row(
@@ -257,8 +257,8 @@ fun LiquidBottomTabs(
                     onDrawSurface = {
                         // 提高液滴底色不透明度，避免放大时和底层图标叠出重影
                         drawRect(
-                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = 0.6f)
-                            else Color(0xFF1D1B18).copy(alpha = 0.6f)
+                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = 0.72f)
+                            else Color(0xFF1D1B18).copy(alpha = 0.72f)
                         )
                         drawRect(
                             if (isLightTheme) Color.Black.copy(0.04f)

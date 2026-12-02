@@ -200,7 +200,10 @@ private fun SignedInWorkspace(
     }
 
     val openPortal: () -> Unit = {
-        context.startActivity(Intent(context, SchoolPortalActivity::class.java))
+        // 学校门户在 WebView 里点不动，直接用系统浏览器打开
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(cn.ctgu.timetable.school.CTGU_PORTAL_URL))
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -981,7 +984,7 @@ private fun SettingsPage(
                 onClick = onOpenPortal,
                 enabled = !state.busy,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("打开教务网页版核对") }
+            ) { Text("在浏览器打开教务网页") }
 
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 

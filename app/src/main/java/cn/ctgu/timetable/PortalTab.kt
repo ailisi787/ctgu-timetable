@@ -50,7 +50,7 @@ internal fun PortalTab(
         ) {
             Text("教务门户", fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, color = palette.textPrimary)
             Text(
-                "课表、成绩、考试和空教室都直接从教务系统读取。需要核对原始页面时，用下面的按钮打开学校教务网页。",
+                "课表、成绩、考试和空教室都直接从教务系统读取。需要核对原始页面时，用下面的按钮在系统浏览器里打开学校教务网页（登录态独立）。",
                 fontSize = 13.sp,
                 lineHeight = 20.sp,
                 color = palette.textSecondary,
@@ -79,7 +79,7 @@ internal fun PortalTab(
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                    ) { Text("打开教务网页", color = Color.White, fontWeight = FontWeight.Bold) }
+                    ) { Text("用浏览器打开教务网页", color = Color.White, fontWeight = FontWeight.Bold) }
                 }
             }
             Text(
