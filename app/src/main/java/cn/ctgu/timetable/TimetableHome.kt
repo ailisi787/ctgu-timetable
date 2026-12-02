@@ -99,6 +99,29 @@ private val SCROLL_COMFORT_GRID_HEIGHT = 540.dp
 
 @Composable
 fun TimetableHome(model: SchoolViewModel) {
+    var standaloneHomework by rememberSaveable { mutableStateOf(false) }
+    if (standaloneHomework) {
+        TimetableTheme("system") {
+            androidx.compose.material3.Surface(
+                Modifier.fillMaxSize(),
+                color = LocalAppPalette.current.bgPage,
+            ) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.TextButton(onClick = { standaloneHomework = false }) {
+                            Text("返回登录")
+                        }
+                        Text("雨课堂作业", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    HomeworkTab(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        return
+    }
     val prefs = LocalContext.current.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     var mode by rememberSaveable { mutableStateOf(prefs.getString("mode", "system") ?: "system") }
     val state = model.state
@@ -115,7 +138,11 @@ fun TimetableHome(model: SchoolViewModel) {
                     if (signedIn) SignedInWorkspace(model, mode, updateController) { value ->
                         mode = value
                         prefs.edit().putString("mode", value).apply()
-                    } else LoginPage(model, updateController)
+                    } else LoginPage(
+                        model = model,
+                        updateController = updateController,
+                        onOpenHomework = { standaloneHomework = true },
+                    )
                 }
                 AppUpdateOverlays(updateController)
                 if (state.signedIn) {
@@ -986,7 +1013,11 @@ private fun SettingsPage(
 }
 
 @Composable
-private fun LoginPage(model: SchoolViewModel, updateController: AppUpdateController) {
+private fun LoginPage(
+    model: SchoolViewModel,
+    updateController: AppUpdateController,
+    onOpenHomework: () -> Unit,
+) {
     val palette = LocalAppPalette.current
     val state = model.state
     var webOpen by rememberSaveable { mutableStateOf(false) }
@@ -1068,6 +1099,9 @@ private fun LoginPage(model: SchoolViewModel, updateController: AppUpdateControl
                     fontSize = 11.sp,
                     color = palette.textMuted,
                 )
+                TextButton(onClick = onOpenHomework) {
+                    Text("只看雨课堂作业（不用登录教务）", fontSize = 12.sp, color = palette.textSecondary)
+                }
                 TextButton(
                     onClick = { updateController.triggerCheck(manual = true) },
                     enabled = !updateController.checking,

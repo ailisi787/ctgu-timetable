@@ -57,6 +57,36 @@ import org.json.JSONArray
 private const val YUKETANG_HOME = "https://changjiang.yuketang.cn/"
 private const val YUKETANG_HOST = "changjiang.yuketang.cn"
 
+/** 雨课堂是 950px 桌面布局，且 html/body 的 100% 高度在 WebView 里会解析成 0：
+ *  按视口宽度缩放并把高度写成 px，即可让页面完整显示；SPA 页面变宽/变窄时也会重新适配。 */
+private const val FIT_SCRIPT = """
+(function(){
+  try{
+    var vw = window.innerWidth || 412;
+    var vh = window.innerHeight || 640;
+    // 先恢复 1 倍再量真实内容宽度
+    document.body.style.zoom = '1';
+    var el = document.querySelector('.wrapper-inner');
+    var w = Math.max(
+      document.documentElement.scrollWidth || 0,
+      document.body.scrollWidth || 0,
+      el ? el.scrollWidth : 0,
+      el ? el.getBoundingClientRect().width : 0
+    );
+    if (w > vw + 60) {
+      var s = Math.max(0.25, vw / (w + 8));
+      document.documentElement.style.height = (vh / s) + 'px';
+      document.body.style.height = (vh / s) + 'px';
+      document.body.style.zoom = s;
+    } else {
+      document.documentElement.style.height = vh + 'px';
+      document.body.style.height = vh + 'px';
+    }
+    window.dispatchEvent(new Event('resize'));
+  }catch(e){}
+})()
+"""
+
 private const val SCRAPE_SCRIPT = """
 (function(){
   try{
@@ -102,6 +132,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     var web by remember { mutableStateOf<WebView?>(null) }
     var loggedIn by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var pasteOpen by remember { mutableStateOf(false) }
+    var pasteText by remember { mutableStateOf("") }
 
     fun refreshLoginState() {
         val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
@@ -114,6 +146,47 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             title = { Text("提示") },
             text = { Text(text) },
             confirmButton = { TextButton(onClick = { message = null }) { Text("知道了") } },
+        )
+    }
+
+    if (pasteOpen) {
+        var draft by remember { mutableStateOf(pasteText) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pasteOpen = false },
+            title = { Text("粘贴雨课堂页面文字") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "在浏览器打开雨课堂 → 作业列表 → 长按选中全部文字并复制，粘贴到这里。",
+                        fontSize = 12.sp,
+                        color = palette.textMuted,
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        minLines = 6,
+                        maxLines = 12,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("例如：高等数学 习题4.2 · 2026-12-05 23:59", fontSize = 12.sp) },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val scraped = parsePastedText(draft)
+                    val parsed = HomeworkParser.parse(scraped)
+                    if (parsed.isEmpty()) {
+                        message = "没有从粘贴内容里识别到作业，请检查是否包含课程名和截止时间。"
+                    } else {
+                        items = store.merge(items, parsed)
+                        store.save(items)
+                        pasteText = draft
+                        pasteOpen = false
+                        message = "已导入 ${parsed.size} 条作业"
+                    }
+                }) { Text("解析导入") }
+            },
+            dismissButton = { TextButton(onClick = { pasteOpen = false }) { Text("取消") } },
         )
     }
 
@@ -178,9 +251,15 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        if ((ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                            android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+                        }
                         // 用标准 Chrome UA，避免雨课堂按“未知客户端”渲染空白
                         settings.userAgentString = cn.ctgu.timetable.school.MOBILE_UA
                         settings.javaScriptEnabled = true
+                        // 雨课堂登录页是 950px 桌面布局，需允许缩放适配手机宽度
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
                         settings.allowFileAccess = false
@@ -217,10 +296,15 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                             override fun onPageFinished(view: WebView, url: String?) {
                                 CookieManager.getInstance().flush()
                                 refreshLoginState()
+                                view.postDelayed({ view.evaluateJavascript(FIT_SCRIPT, null) }, 1200)
                                 view.evaluateJavascript(
                                     "(document.body&&document.body.innerText?document.body.innerText.length:-1).toString()"
                                 ) { len ->
                                     android.util.Log.i("YUKETANG", "page=$url bodyTextLen=$len")
+                                    view.evaluateJavascript(
+                                        "JSON.stringify({app:(document.getElementById('app')||{innerHTML:''}).innerHTML.length," +
+                                            "scripts:document.scripts.length,ready:document.readyState})"
+                                    ) { info -> android.util.Log.i("YUKETANG", "dom=$info") }
                                     val n = len?.toIntOrNull() ?: -1
                                     if (n in 0..40) {
                                         message = "雨课堂网页没有正常加载，可以点右上角「浏览器」打开，或稍后重试。"
@@ -230,6 +314,34 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
 
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                 refreshLoginState()
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                view.evaluateJavascript(FIT_SCRIPT, null)
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                errorResponse: android.webkit.WebResourceResponse,
+                            ) {
+                                android.util.Log.i(
+                                    "YUKETANG",
+                                    "HTTP ${errorResponse.statusCode} ${request.url}",
+                                )
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                error: android.webkit.WebResourceError,
+                            ) {
+                                if (!request.isForMainFrame) {
+                                    android.util.Log.i(
+                                        "YUKETANG",
+                                        "ERR ${error.errorCode} ${error.description} ${request.url}",
+                                    )
+                                }
                             }
                         }
                         loadUrl(YUKETANG_HOME)
@@ -245,7 +357,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     // 清单视图
     Column(modifier.fillMaxSize().background(palette.bgPage)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -263,6 +375,43 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
+            OutlinedButton(
+                onClick = { showWeb = true },
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(0.8.dp, palette.borderSubtle),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
+            ) { Text("打开雨课堂", fontSize = 12.sp) }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "粘贴导入",
+                fontSize = 12.sp,
+                color = palette.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { pasteOpen = true }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+            if (items.isEmpty()) {
+                Text(
+                    "浏览器打开",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(YUKETANG_HOME)))
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
             if (items.isNotEmpty()) {
                 Text(
                     "清空",
@@ -277,12 +426,6 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
-            OutlinedButton(
-                onClick = { showWeb = true },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(0.8.dp, palette.borderSubtle),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
-            ) { Text(if (items.isEmpty()) "打开雨课堂" else "再导入", fontSize = 12.sp) }
         }
         HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
 
@@ -296,7 +439,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         Text("还没有作业数据", fontSize = 16.sp, color = palette.textPrimary, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "点击右上角「打开雨课堂」，用微信扫码登录后打开作业列表，再点网页上方的「导入本页」，作业和截止时间就会出现在这里。",
+                            "两种方式：① 点右上角「粘贴导入」，在浏览器里打开雨课堂、复制作业页文字后粘贴进来；② 点「打开雨课堂」在 App 内网页里登录后点「导入本页」。",
                             fontSize = 12.sp,
                             lineHeight = 19.sp,
                             color = palette.textMuted,
@@ -402,6 +545,29 @@ private fun HomeworkCard(item: HomeworkItem, onOpen: () -> Unit, onDelete: () ->
             }
         }
     }
+}
+
+private val PASTE_DEADLINE = Regex(
+    "(20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2})?)|(\\d{1,2}月\\d{1,2}日(?:\\s*\\d{1,2}:\\d{2})?)|((?:今天|明天|后天)(?:\\s*\\d{1,2}:\\d{2})?)"
+)
+
+/** 把粘贴进来的整段文字按“截止时间”切块，每块带上前面最多两行作为标题。 */
+private fun parsePastedText(text: String): List<ScrapedHomework> {
+    if (text.isBlank()) return emptyList()
+    val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+    val out = mutableListOf<ScrapedHomework>()
+    val pending = ArrayDeque<String>()
+    for (line in lines) {
+        if (PASTE_DEADLINE.containsMatchIn(line)) {
+            val title = (pending.toList() + line).joinToString(" ")
+            out.add(ScrapedHomework(text = title, url = YUKETANG_HOME, pageTitle = "粘贴导入"))
+            pending.clear()
+        } else {
+            pending.addLast(line)
+            if (pending.size > 2) pending.removeFirst()
+        }
+    }
+    return out
 }
 
 private fun parseScraped(raw: String?): List<ScrapedHomework> {

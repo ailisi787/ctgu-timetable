@@ -1,11 +1,13 @@
 {
-  "versionCode": 11,
-  "versionName": "1.1.1",
+  "versionCode": 12,
+  "versionName": "1.1.2",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "雨课堂网页改用登录首页 + 标准 Chrome UA，修复空白；顶栏加「浏览器」兜底",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.1/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.1/ctgu-timetable-latest.apk",
+  "changelog": "1. 修复雨课堂网页空白/错位：自动按视口缩放并修正页面高度
+2. 登录页支持账号密码或微信扫码，登录后可导入作业
+3. 新增「只看雨课堂作业」入口与粘贴导入",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.2/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.2/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }
