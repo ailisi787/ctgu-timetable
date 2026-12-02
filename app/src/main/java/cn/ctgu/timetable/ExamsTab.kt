@@ -74,14 +74,15 @@ internal fun ExamsTab(
             }
             Surface(
                 onClick = { if (!loading) onRefresh() },
-                shape = RoundedCornerShape(9.dp),
-                color = palette.accentSoft,
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Transparent,
+                border = BorderStroke(0.8.dp, palette.borderSubtle),
             ) {
                 Text(
                     if (loading) "刷新中…" else "刷新",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = palette.accent,
+                    color = palette.textSecondary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -211,13 +212,13 @@ private fun ExamCard(task: ExamTaskItem, today: LocalDate, modifier: Modifier = 
                 )
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (ended) palette.bgElevated else palette.accentSoft,
+                    color = if (ended) palette.bgElevated else palette.accent,
                 ) {
                     Text(
                         badgeText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (ended) palette.textMuted else palette.accent,
+                        color = if (ended) palette.textMuted else Color.White,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
@@ -239,7 +240,14 @@ private fun ExamCard(task: ExamTaskItem, today: LocalDate, modifier: Modifier = 
                     color = palette.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                Text(task.examTypeName, fontSize = 11.sp, color = palette.textMuted)
+                Text(
+                    task.examTypeName,
+                    fontSize = 11.sp,
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 150.dp),
+                )
             }
         }
     }

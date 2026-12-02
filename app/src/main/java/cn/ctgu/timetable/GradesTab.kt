@@ -102,14 +102,15 @@ internal fun GradesTab(
             }
             Surface(
                 onClick = { if (!loading) onRefresh() },
-                shape = RoundedCornerShape(9.dp),
-                color = palette.accentSoft,
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Transparent,
+                border = BorderStroke(0.8.dp, palette.borderSubtle),
             ) {
                 Text(
                     if (loading) "刷新中…" else "刷新",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = palette.accent,
+                    color = palette.textSecondary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -127,13 +128,13 @@ internal fun GradesTab(
                 Text(error, color = palette.danger, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text(
                     "重试",
-                    color = palette.accent,
+                    color = palette.danger,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !loading) { onRefresh() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                 )
             }
         }
@@ -177,7 +178,7 @@ internal fun GradesTab(
                             item(key = "hero") {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = palette.accent,
+                                    color = if (palette.isDark) Color(0xFF272420) else Color(0xFF1C1A17),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -186,9 +187,9 @@ internal fun GradesTab(
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text(
-                                                if (selectedSemesterId == "ALL") "总平均绩点 (GPA)" else "本学期绩点 (GPA)",
+                                                if (selectedSemesterId == "ALL") "总平均绩点 (GPA)" else "所选学期绩点 (GPA)",
                                                 fontSize = 11.sp,
-                                                color = Color(0xFFDBEAFE),
+                                                color = Color(0xFFCFC8BB),
                                             )
                                             Text(
                                                 heroGp,
@@ -202,7 +203,7 @@ internal fun GradesTab(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier.width(88.dp),
                                         ) {
-                                            Text("已修学分", fontSize = 11.sp, color = Color(0xFFDBEAFE))
+                                            Text("已修学分", fontSize = 11.sp, color = Color(0xFFCFC8BB))
                                             Text(
                                                 heroCredits,
                                                 fontSize = 22.sp,
@@ -215,7 +216,7 @@ internal fun GradesTab(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier.width(72.dp),
                                         ) {
-                                            Text("课程门数", fontSize = 11.sp, color = Color(0xFFDBEAFE))
+                                            Text("课程门数", fontSize = 11.sp, color = Color(0xFFCFC8BB))
                                             Text(
                                                 "$courseCount",
                                                 fontSize = 22.sp,
@@ -233,7 +234,7 @@ internal fun GradesTab(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState())
-                                        .padding(vertical = 2.dp),
+                                        .padding(end = 16.dp, top = 2.dp, bottom = 2.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     SemesterFilterChip("全部学期", selectedSemesterId == "ALL") {
@@ -250,7 +251,7 @@ internal fun GradesTab(
                             if (courseCount == 0) {
                                 item(key = "empty") {
                                     Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                                        Text("该学期暂无已发布成绩", fontSize = 14.sp, color = palette.textMuted)
+                                        Text("暂无已发布成绩", fontSize = 14.sp, color = palette.textMuted)
                                     }
                                 }
                             } else {
@@ -270,6 +271,7 @@ internal fun GradesTab(
                                                     val cardKey = "${group.semesterId}_${item.lessonId}"
                                                     CourseGradeCard(
                                                         item = item,
+                                                        expandable = item.subGrades.isNotEmpty(),
                                                         expanded = expandedKey == cardKey,
                                                         onToggle = { expandedKey = if (expandedKey == cardKey) "" else cardKey },
                                                         modifier = Modifier.weight(1f),
@@ -289,6 +291,7 @@ internal fun GradesTab(
                                             val cardKey = "${group.semesterId}_${item.lessonId}"
                                             CourseGradeCard(
                                                 item = item,
+                                                expandable = item.subGrades.isNotEmpty(),
                                                 expanded = expandedKey == cardKey,
                                                 onToggle = { expandedKey = if (expandedKey == cardKey) "" else cardKey },
                                                 modifier = Modifier.fillMaxWidth(),
@@ -351,6 +354,7 @@ private fun SemesterSectionHeader(group: SemesterGradeGroup) {
 @Composable
 private fun CourseGradeCard(
     item: CourseGradeItem,
+    expandable: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
@@ -358,6 +362,7 @@ private fun CourseGradeCard(
     val palette = LocalAppPalette.current
     Surface(
         onClick = onToggle,
+        enabled = expandable,
         shape = RoundedCornerShape(12.dp),
         color = palette.bgSurface,
         border = BorderStroke(0.6.dp, palette.borderSubtle),

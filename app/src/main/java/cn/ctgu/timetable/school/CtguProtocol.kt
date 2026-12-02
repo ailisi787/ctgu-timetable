@@ -279,20 +279,25 @@ object CtguProtocol {
             .sortedByDescending { it.key }
             .map { (id, list) ->
                 val credits = list.sumOf { it.credit ?: 0.0 }
-                val weighted = list.sumOf { (it.credit ?: 0.0) * (it.gp ?: 0.0) }
+                // 只有既带学分又带绩点的课程参与 GPA 计算（合格/不合格等不计入）
+                val graded = list.filter { it.credit != null && it.gp != null }
+                val gpaCredits = graded.sumOf { it.credit!! }
+                val weighted = graded.sumOf { it.credit!! * it.gp!! }
                 SemesterGradeGroup(
                     semesterId = id,
                     semesterLabel = list.first().label,
-                    semesterGp = if (credits > 0 && weighted > 0) "%.2f".format(weighted / credits) else "—",
+                    semesterGp = if (gpaCredits > 0 && weighted > 0) "%.2f".format(weighted / gpaCredits) else "—",
                     semesterCredits = if (credits > 0) "%.1f".format(credits) else "—",
                     lessons = list.map { it.item },
                 )
             }
 
         val totalCredits = entries.sumOf { it.credit ?: 0.0 }
-        val totalWeighted = entries.sumOf { (it.credit ?: 0.0) * (it.gp ?: 0.0) }
+        val gradedEntries = entries.filter { it.credit != null && it.gp != null }
+        val gpaCredits = gradedEntries.sumOf { it.credit!! }
+        val totalWeighted = gradedEntries.sumOf { it.credit!! * it.gp!! }
         return GradeReport(
-            totalGp = if (totalCredits > 0 && totalWeighted > 0) "%.2f".format(totalWeighted / totalCredits) else "—",
+            totalGp = if (gpaCredits > 0 && totalWeighted > 0) "%.2f".format(totalWeighted / gpaCredits) else "—",
             totalCredits = if (totalCredits > 0) "%.1f".format(totalCredits) else "—",
             semesters = semesterGroups,
         )
@@ -319,7 +324,11 @@ object CtguProtocol {
                 placeName = if (seat.isBlank()) place else "$place · 座位 $seat",
                 examTypeName = optionalString(row, "KSMC").ifBlank {
                     optionalString(row, "KSLXDM_DISPLAY")
-                }.ifBlank { "考试" },
+                }.ifBlank { "考试" }.replace(
+                    // 去掉“2026-2027学年秋季学期 ”这类前缀，只留“期末考试”
+                    Regex("^\\d{4}-\\d{4}学年[^\\s]*学期\\s*"),
+                    "",
+                ).ifBlank { "考试" },
                 finished = false,
             )
         }.sortedWith(compareBy({ it.date }, { it.timeStart }))
