@@ -84,9 +84,7 @@ internal fun interface UpdateHttpTransport {
 }
 
 internal object AppUpdateChecker {
-    // 发布到 GitHub 后，把这里改成你自己的仓库（例如 "yourname/ctgu-timetable"）。
-    // 留空表示尚未配置更新源，应用不会去检查任何第三方版本。
-    private const val REPO = ""
+    private const val REPO = "ailisi787/ctgu-timetable"
     val CONFIGURED: Boolean = REPO.isNotBlank()
     val GITHUB_RELEASES_LATEST_PAGE: String = if (REPO.isBlank()) "" else "https://github.com/$REPO/releases/latest"
     private const val GITHUB_LATEST_API_URL = "https://api.github.com/repos/$REPO/releases/latest"
