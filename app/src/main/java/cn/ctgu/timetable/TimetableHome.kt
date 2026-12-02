@@ -91,7 +91,7 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
     GRADES("成绩", AppIcons.School),
     FREE_ROOMS("空教室", AppIcons.MeetingRoom),
     EXAMS("考试", AppIcons.EventNote),
-    PORTAL("教务", AppIcons.School),
+    HOMEWORK("作业", AppIcons.Assignment),
 }
 
 private val MIN_COMFORT_GRID_HEIGHT = 500.dp
@@ -138,7 +138,6 @@ private fun SignedInWorkspace(
     val context = LocalContext.current
     var activeTabName by rememberSaveable { mutableStateOf(AppTab.TIMETABLE.name) }
     val activeTab = remember(activeTabName) { AppTab.entries.firstOrNull { it.name == activeTabName } ?: AppTab.TIMETABLE }
-    var portalMounted by rememberSaveable { mutableStateOf(false) }
 
     var settings by rememberSaveable { mutableStateOf(false) }
     var chooseWeek by remember { mutableStateOf(false) }
@@ -169,7 +168,7 @@ private fun SignedInWorkspace(
             AppTab.GRADES -> model.loadGrades(force = false)
             AppTab.FREE_ROOMS -> model.loadCampusAndRooms(force = false)
             AppTab.EXAMS -> model.loadExamTasks(force = false)
-            AppTab.PORTAL -> portalMounted = true
+            AppTab.HOMEWORK -> Unit
             AppTab.TIMETABLE -> Unit
         }
     }
@@ -264,20 +263,6 @@ private fun SignedInWorkspace(
                                 )
                             } else {
                                 Box(Modifier.fillMaxSize()) {
-                                    // Keep the portal WebView alive once visited so the login session survives tab switches.
-                                    if (portalMounted) {
-                                        val portalActive = activeTab == AppTab.PORTAL
-                                        PortalTab(
-                                            visible = portalActive,
-                                            onOpenPortal = openPortal,
-                                            onRelogin = { model.logout() },
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .zIndex(if (portalActive) 1f else 0f)
-                                                .alpha(if (portalActive) 1f else 0f),
-                                        )
-                                    }
-
                                     when (activeTab) {
                                         AppTab.TIMETABLE -> {
                                             TimetableTabContent(
@@ -335,7 +320,9 @@ private fun SignedInWorkspace(
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
-                                        AppTab.PORTAL -> Unit
+                                        AppTab.HOMEWORK -> {
+                                            HomeworkTab(modifier = Modifier.fillMaxSize().zIndex(2f))
+                                        }
                                     }
                                 }
                             }
@@ -421,7 +408,7 @@ private fun SignedInWorkspace(
                                     .fillMaxSize()
                                     .then(
                                         // WebView 放进录制层在部分机型上会收不到点击，教务页签时跳过录制
-                                        if (activeTab == AppTab.PORTAL) Modifier else Modifier.layerBackdrop(glassBackdrop)
+                                        if (activeTab == AppTab.HOMEWORK) Modifier else Modifier.layerBackdrop(glassBackdrop)
                                     )
                                     .statusBarsPadding()
                                     .padding(bottom = 92.dp)
