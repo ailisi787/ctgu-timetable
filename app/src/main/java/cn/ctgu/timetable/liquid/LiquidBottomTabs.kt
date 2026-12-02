@@ -66,11 +66,11 @@ fun LiquidBottomTabs(
 ) {
     val isLightTheme = !isSystemInDarkTheme()
     val accentColor =
-        if (isLightTheme) Color(0xFF0088FF)
-        else Color(0xFF0091FF)
+        if (isLightTheme) Color(0xFFCC785C)
+        else Color(0xFFD98A6E)
     val containerColor =
-        if (isLightTheme) Color(0xFFFAFAFA).copy(0.4f)
-        else Color(0xFF121212).copy(0.4f)
+        if (isLightTheme) Color(0xFFFAF9F5).copy(0.55f)
+        else Color(0xFF1D1B18).copy(0.55f)
 
     val tabsBackdrop = rememberLayerBackdrop()
 
@@ -105,7 +105,7 @@ fun LiquidBottomTabs(
                 valueRange = 0f..(tabsCount - 1).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
-                pressedScale = 78f / 56f,
+                pressedScale = 1.12f,
                 onDragStarted = {},
                 onDragStopped = {
                     val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
@@ -174,7 +174,7 @@ fun LiquidBottomTabs(
 
         CompositionLocalProvider(
             LocalLiquidBottomTabScale provides {
-                lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
+                lerp(1f, 1.08f, dampedDragAnimation.pressProgress)
             }
         ) {
             Row(
@@ -255,13 +255,15 @@ fun LiquidBottomTabs(
                         scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
                     },
                     onDrawSurface = {
-                        val progress = dampedDragAnimation.pressProgress
+                        // 提高液滴底色不透明度，避免放大时和底层图标叠出重影
                         drawRect(
-                            if (isLightTheme) Color.Black.copy(0.1f)
-                            else Color.White.copy(0.1f),
-                            alpha = 1f - progress
+                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = 0.6f)
+                            else Color(0xFF1D1B18).copy(alpha = 0.6f)
                         )
-                        drawRect(Color.Black.copy(alpha = 0.03f * progress))
+                        drawRect(
+                            if (isLightTheme) Color.Black.copy(0.04f)
+                            else Color.White.copy(0.05f)
+                        )
                     }
                 )
                 .height(56f.dp)

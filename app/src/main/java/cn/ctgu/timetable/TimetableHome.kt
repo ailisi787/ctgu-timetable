@@ -53,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -609,7 +610,15 @@ private fun SignedInWorkspace(
                         }
                     }
                 },
-                confirmButton = { FilledTonalButton(onClick = { chooseWeek = false }) { Text("关闭") } },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            semester?.weekAt(now.toLocalDate())?.let(goToWeek)
+                            chooseWeek = false
+                        }) { Text("回到本周") }
+                        FilledTonalButton(onClick = { chooseWeek = false }) { Text("关闭") }
+                    }
+                },
             )
         }
 
@@ -709,16 +718,12 @@ private fun TimetableTabContent(
                         .clip(RoundedCornerShape(9.dp))
                         .clickable(enabled = preview != null, onClick = onChooseWeek)
                         .padding(vertical = 4.dp, horizontal = 4.dp),
-                    fontSize = 17.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif,
                     color = palette.textPrimary,
                     maxLines = 1,
                 )
-                if (state.viewingCurrent) {
-                    HeaderButton("本周", enabled = semester?.weekAt(now.toLocalDate()) != null) {
-                        semester?.weekAt(now.toLocalDate())?.let(onGoToWeek)
-                    }
-                }
                 Spacer(Modifier.weight(1f))
                 if (state.viewingCurrent) HeaderButton("＋", enabled = semester != null && !state.busy, onClick = onAddCourse)
                 if (state.viewingCurrent) HeaderButton("同步", enabled = !state.busy && !state.storageProblem) {

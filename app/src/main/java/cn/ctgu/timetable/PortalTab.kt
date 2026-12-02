@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +48,7 @@ internal fun PortalTab(
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("教务门户", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+            Text("教务门户", fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, color = palette.textPrimary)
             Text(
                 "课表、成绩、考试和空教室都直接从教务系统读取。需要核对原始页面时，用下面的按钮打开学校教务网页。",
                 fontSize = 13.sp,

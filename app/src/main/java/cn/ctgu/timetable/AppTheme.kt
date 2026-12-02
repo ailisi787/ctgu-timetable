@@ -7,12 +7,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import kotlin.math.abs
 
 data class AppPalette(
@@ -49,42 +51,43 @@ data class CourseColorToken(
 
 private val LightPalette = AppPalette(
     isDark = false,
-    bgPage = Color(0xFFF5F7FA),
+    // 纸张与墨色：暖白纸面 + 近黑墨色 + 陶土色强调
+    bgPage = Color(0xFFFAF9F5),
     bgSurface = Color(0xFFFFFFFF),
-    bgElevated = Color(0xFFEDF2F9),
-    borderSubtle = Color(0xFFE2E8F0),
-    gridLine = Color(0xFFEAEFF5),
-    textPrimary = Color(0xFF0F172A),
-    textSecondary = Color(0xFF475569),
-    textMuted = Color(0xFF94A3B8),
-    accent = Color(0xFF1A63EB),
-    accentSoft = Color(0xFFEBF2FF),
-    todayBg = Color(0xFF1A63EB),
+    bgElevated = Color(0xFFF4F1EA),
+    borderSubtle = Color(0xFFE7E2D8),
+    gridLine = Color(0xFFEDEAE2),
+    textPrimary = Color(0xFF141413),
+    textSecondary = Color(0xFF4B4842),
+    textMuted = Color(0xFF8C867B),
+    accent = Color(0xFFCC785C),
+    accentSoft = Color(0xFFF6EAE3),
+    todayBg = Color(0xFFCC785C),
     todayText = Color(0xFFFFFFFF),
-    danger = Color(0xFFDC2626),
-    dangerSoft = Color(0xFFFEE2E2),
-    nowLine = Color(0xFFEF4444),
-    freeBg = Color(0xFFD1FAE5),
-    freeText = Color(0xFF047857),
-    occupiedBg = Color(0xFF3B82F6),
-    occupiedText = Color(0xFFFFFFFF),
-    passBg = Color(0xFFECFDF5),
-    passText = Color(0xFF059669),
+    danger = Color(0xFFB4433A),
+    dangerSoft = Color(0xFFF7E6E2),
+    nowLine = Color(0xFFCC785C),
+    freeBg = Color(0xFFEFECE4),
+    freeText = Color(0xFF6F6A60),
+    occupiedBg = Color(0xFFE0A458),
+    occupiedText = Color(0xFF4A3A22),
+    passBg = Color(0xFFF0EBE3),
+    passText = Color(0xFF7A6A52),
 )
 
 private val DarkPalette = AppPalette(
     isDark = true,
-    bgPage = Color(0xFF0B1018),
-    bgSurface = Color(0xFF131A26),
-    bgElevated = Color(0xFF1C2636),
-    borderSubtle = Color(0xFF263246),
-    gridLine = Color(0xFF1D2738),
-    textPrimary = Color(0xFFF1F5F9),
-    textSecondary = Color(0xFFCBD5E1),
-    textMuted = Color(0xFF64748B),
-    accent = Color(0xFF4F8CFF),
-    accentSoft = Color(0xFF1A2B4C),
-    todayBg = Color(0xFF3B82F6),
+    bgPage = Color(0xFF141311),
+    bgSurface = Color(0xFF1D1B18),
+    bgElevated = Color(0xFF272420),
+    borderSubtle = Color(0xFF34302A),
+    gridLine = Color(0xFF2A2722),
+    textPrimary = Color(0xFFF3F0EA),
+    textSecondary = Color(0xFFC9C3B8),
+    textMuted = Color(0xFF8F887C),
+    accent = Color(0xFFD98A6E),
+    accentSoft = Color(0xFF3A2A23),
+    todayBg = Color(0xFFD98A6E),
     todayText = Color(0xFFFFFFFF),
     danger = Color(0xFFF87171),
     dangerSoft = Color(0xFF3B1820),
@@ -98,14 +101,14 @@ private val DarkPalette = AppPalette(
 )
 
 private val LightCourseColors = listOf(
-    CourseColorToken(Color(0xFFEBF3FF), Color(0xFF93C5FD), Color(0xFF1E3A8A), Color(0xFF3B5998)),
-    CourseColorToken(Color(0xFFECFDF5), Color(0xFF6EE7B7), Color(0xFF065F46), Color(0xFF047857)),
-    CourseColorToken(Color(0xFFFFF7ED), Color(0xFFFDBA74), Color(0xFF9A3412), Color(0xFFC2410C)),
-    CourseColorToken(Color(0xFFF5F3FF), Color(0xFFC4B5FD), Color(0xFF4C1D95), Color(0xFF6D28D9)),
-    CourseColorToken(Color(0xFFFDF2F8), Color(0xFFF9A8D4), Color(0xFF831843), Color(0xFFBE185D)),
-    CourseColorToken(Color(0xFFECFEFF), Color(0xFF67E8F9), Color(0xFF155E75), Color(0xFF0E7490)),
-    CourseColorToken(Color(0xFFFEFCE8), Color(0xFFFDE047), Color(0xFF713F12), Color(0xFFA16207)),
-    CourseColorToken(Color(0xFFF1F5F9), Color(0xFFCBD5E1), Color(0xFF1E293B), Color(0xFF475569)),
+    CourseColorToken(Color(0xFFEAF0F6), Color(0xFFA9BCCF), Color(0xFF1E2A36), Color(0xFF54636F)),
+    CourseColorToken(Color(0xFFEDF2EA), Color(0xFFAFC2A3), Color(0xFF24301C), Color(0xFF56644D)),
+    CourseColorToken(Color(0xFFF7EEE6), Color(0xFFDDBBA2), Color(0xFF4A3226), Color(0xFF7A5C49)),
+    CourseColorToken(Color(0xFFF1EDF4), Color(0xFFC3B4CE), Color(0xFF2F2437), Color(0xFF63556E)),
+    CourseColorToken(Color(0xFFF7ECEF), Color(0xFFD9B3BF), Color(0xFF452831), Color(0xFF74505C)),
+    CourseColorToken(Color(0xFFEAF2F1), Color(0xFFA8C6C3), Color(0xFF1F322F), Color(0xFF4E6663)),
+    CourseColorToken(Color(0xFFF7F1E3), Color(0xFFDCC79B), Color(0xFF453A1F), Color(0xFF6F6040)),
+    CourseColorToken(Color(0xFFF0EFEB), Color(0xFFC7C2B7), Color(0xFF2E2C28), Color(0xFF5C584F)),
 )
 
 private val DarkCourseColors = listOf(
@@ -181,7 +184,18 @@ internal fun TimetableTheme(mode: String = "system", content: @Composable () -> 
             error = palette.danger,
         )
     }
+    val base = Typography()
+    val serif = FontFamily.Serif
+    val typography = base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = serif),
+        displayMedium = base.displayMedium.copy(fontFamily = serif),
+        displaySmall = base.displaySmall.copy(fontFamily = serif),
+        headlineLarge = base.headlineLarge.copy(fontFamily = serif),
+        headlineMedium = base.headlineMedium.copy(fontFamily = serif),
+        headlineSmall = base.headlineSmall.copy(fontFamily = serif),
+        titleLarge = base.titleLarge.copy(fontFamily = serif),
+    )
     CompositionLocalProvider(LocalAppPalette provides palette) {
-        MaterialTheme(colorScheme = colorScheme, content = content)
+        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
     }
 }

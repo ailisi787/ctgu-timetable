@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,7 +88,8 @@ internal fun GradesTab(
             Column(Modifier.weight(1f)) {
                 Text(
                     "成绩查询",
-                    fontSize = 20.sp,
+                    fontSize = 24.sp,
+                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary,
                 )

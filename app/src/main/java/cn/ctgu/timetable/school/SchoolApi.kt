@@ -168,13 +168,44 @@ class SchoolApi(
         null
     }
 
-    /** 某天在整栋楼范围内的空闲教室。 */
-    fun freeRooms(date: String): List<FreeRoom> = CtguProtocol.freeRooms(
+    /** 某天全部教室（不含节次信息），用来构建校区/教学楼列表。 */
+    fun roomCatalog(date: String): List<FreeRoom> = CtguProtocol.freeRooms(
         transport.post(
             FREE_ROOM_PATH,
-            "XXXQDM=&JXLDM=&KXRQ=$date&KSJC=1&JSJC=12&pageSize=800&pageNumber=1",
+            "XXXQDM=&JXLDM=&KXRQ=$date&pageSize=3000&pageNumber=1",
         )
     )
+
+    /**
+     * 某栋楼某天每个节次的空闲教室。
+     * 接口只支持按节次区间筛选，所以按 1—12 节逐节查询再合并。
+     */
+    fun roomMatrix(date: String, campusId: String, buildingId: String): List<FreeRoom> {
+        val base = "XXXQDM=$campusId&JXLDM=$buildingId&KXRQ=$date&pageSize=900&pageNumber=1"
+        val all = CtguProtocol.freeRooms(transport.post(FREE_ROOM_PATH, base))
+        if (all.isEmpty()) return emptyList()
+
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val freeBySection: List<Pair<Int, Set<String>>> = try {
+            val futures = (1..12).map { section ->
+                section to pool.submit<Set<String>> {
+                    CtguProtocol.freeRooms(
+                        transport.post(
+                            FREE_ROOM_PATH,
+                            "$base&KSJC=$section&JSJC=$section",
+                        )
+                    ).map { it.roomName }.toSet()
+                }
+            }
+            futures.map { (section, future) -> section to future.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        return all.map { room ->
+            room.copy(freeSections = freeBySection.filter { room.roomName in it.second }.map { it.first })
+        }
+    }
 
     fun probe(path: String, body: String): JsonObject? = try {
         val root = transport.post(path, body)

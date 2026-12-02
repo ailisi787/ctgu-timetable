@@ -81,6 +81,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private var session: CtguSession? = null
     private var schoolTermId: String? = null
     private var allRooms: List<FreeRoom> = emptyList()
+    private var matrixRooms: List<FreeRoom> = emptyList()
     private var pendingBackup: TimetableBackup? = null
     private val schedulePrefs = WeeklySync.prefs(application)
     private var observedResult = schedulePrefs.getLong("seen", 0)
@@ -433,14 +434,19 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         if (!force && allRooms.isNotEmpty()) return
         val ticket = epoch.current()
         val date = state.freeRoomDate
+        val keepBuilding = state.selectedBuildingId
         state = state.copy(freeRoomsLoading = true, freeRoomsError = null)
         worker.execute {
             try {
                 val active = requireSession(ticket)
-                val rooms = SchoolApi(active).freeRooms(date.toString())
-                allRooms = rooms
+                // 只拉一次全量教室清单，用于构建校区/教学楼；具体节次占用按楼栋再查
+                allRooms = SchoolApi(active).roomCatalog(date.toString())
+                matrixRooms = emptyList()
                 publish(ticket) { ui ->
                     applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null), date)
+                }
+                if (keepBuilding.isNotBlank()) {
+                    loadMatrix(ticket, active, date, keepBuilding)
                 }
             } catch (e: Exception) {
                 val message = if (e is SchoolFailure) e.message ?: "空教室查询失败。"
@@ -451,6 +457,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectCampus(campusId: String) {
+        matrixRooms = emptyList()
         state = applyRoomSelection(
             state.copy(selectedCampusId = campusId, selectedBuildingId = ""),
             state.freeRoomDate,
@@ -458,18 +465,49 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectBuilding(buildingId: String) {
-        state = applyRoomSelection(
-            state.copy(selectedBuildingId = buildingId),
-            state.freeRoomDate,
-        )
+        val date = state.freeRoomDate
+        if (buildingId.isBlank()) {
+            matrixRooms = emptyList()
+            state = applyRoomSelection(state.copy(selectedBuildingId = ""), date)
+            return
+        }
+        state = applyRoomSelection(state.copy(selectedBuildingId = buildingId), date)
+        val ticket = epoch.current()
+        state = state.copy(freeRoomsLoading = true, freeRoomsError = null)
+        worker.execute {
+            try {
+                val active = requireSession(ticket)
+                loadMatrix(ticket, active, date, buildingId)
+            } catch (e: Exception) {
+                val message = if (e is SchoolFailure) e.message ?: "空教室查询失败。"
+                    else "暂时无法获取空教室，请稍后重试。"
+                publish(ticket) { it.copy(freeRoomsLoading = false, freeRoomsError = message) }
+            }
+        }
     }
 
     fun selectFreeRoomDate(date: LocalDate) {
+        matrixRooms = emptyList()
         state = state.copy(freeRoomDate = date)
         loadCampusAndRooms(force = true)
     }
 
-    /** 依据已拉取的整日空闲教室，重算校区/教学楼选项与占用矩阵。 */
+    /** 查询某栋楼当天 1—12 节的占用（逐节查询后合并）。 */
+    private fun loadMatrix(ticket: Long, active: CtguSession, date: LocalDate, buildingId: String) {
+        val parts = buildingId.split("|", limit = 2)
+        val campusId = parts.getOrNull(0).orEmpty()
+        val roomBuildingId = parts.getOrNull(1).orEmpty()
+        try {
+            matrixRooms = SchoolApi(active).roomMatrix(date.toString(), campusId, roomBuildingId)
+            publish(ticket) { applyRoomSelection(it.copy(freeRoomsLoading = false, freeRoomsError = null), date) }
+        } catch (e: Exception) {
+            val message = if (e is SchoolFailure) e.message ?: "教室占用查询失败。"
+                else "暂时无法获取教室占用，请稍后重试。"
+            publish(ticket) { it.copy(freeRoomsLoading = false, freeRoomsError = message) }
+        }
+    }
+
+    /** 依据教室清单与当前楼栋的占用数据，重算校区/教学楼选项与占用表。 */
     private fun applyRoomSelection(ui: SchoolUiState, date: LocalDate): SchoolUiState {
         if (allRooms.isEmpty()) {
             return ui.copy(
@@ -483,7 +521,6 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val campusIds = allRooms.map { it.campusId to it.campusName }.distinctBy { it.first }
             .sortedBy { it.second }
         val campuses = buildList {
-            // 和学校页面一致：默认「全部校区」，一屏看到所有楼栋
             add(
                 CampusItem(
                     id = "",
@@ -514,7 +551,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             val parts = selected.id.split("|", limit = 2)
             val campusId = parts.getOrNull(0).orEmpty()
             val roomBuildingId = parts.getOrNull(1).orEmpty()
-            allRooms.filter { it.campusId == campusId && it.buildingId == roomBuildingId }
+            matrixRooms.filter { it.campusId == campusId && it.buildingId == roomBuildingId }
                 .map { room ->
                     ClassroomOccupancy(
                         roomName = room.roomName,
