@@ -245,6 +245,7 @@ class LocalTimetableStore(private val dao: TimetableDao) {
     private fun payload(c: SchoolCourse) = JsonObject().apply {
         addProperty("lesson", c.lessonId); addProperty("name", c.name); addProperty("date", c.date.toString())
         addProperty("start", c.start.toString()); addProperty("end", c.end.toString()); addProperty("notes", c.notes)
+        addProperty("remind", c.remind)
         add("teachers", JsonParser.parseString(encode(c.teachers))); add("rooms", JsonParser.parseString(encode(c.rooms)))
     }.toString()
     private fun unpack(row: LocalChangeRow): SchoolCourse {
@@ -252,7 +253,8 @@ class LocalTimetableStore(private val dao: TimetableDao) {
         return SchoolCourse(j["lesson"].asString, j["name"].asString, LocalDate.parse(j["date"].asString),
             LocalTime.parse(j["start"].asString), LocalTime.parse(j["end"].asString),
             j["teachers"].asJsonArray.map { it.asString }, j["rooms"].asJsonArray.map { it.asString },
-            row.id, j["notes"].asString, row.originalKey == null)
+            row.id, j["notes"].asString, row.originalKey == null,
+            j["remind"]?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false)
     }
 
     private fun encode(values: List<String>) = JsonArray().apply { values.forEach { add(it) } }.toString()

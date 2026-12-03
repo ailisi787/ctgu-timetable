@@ -9,6 +9,17 @@ internal fun timelineFraction(minutes: Int): Float {
     return (minutes - compressed) / (840f - 120f * 0.35f)
 }
 
+/** timelineFraction 的逆函数：把点击位置的纵向比例换算成「距 08:00 的分钟数」。 */
+internal fun minutesForTimelineFraction(fraction: Float): Int {
+    val scaled = fraction.coerceIn(0f, 1f) * (840f - 120f * 0.35f)
+    val minutes = when {
+        scaled <= 240f -> scaled
+        scaled <= 318f -> (scaled - 84f) / 0.65f
+        else -> scaled + 42f
+    }
+    return minutes.toInt().coerceIn(0, 840)
+}
+
 internal data class PlacedCourse(
     val course: SchoolCourse,
     val column: Int,

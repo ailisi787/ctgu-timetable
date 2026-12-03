@@ -9,7 +9,7 @@ data class ScheduleSlot(val weeks: Set<Int>, val day: DayOfWeek, val start: Loca
 
 object ManualSchedule {
     fun expand(semester: Semester, name: String, teacher: String,
-        notes: String, slots: List<ScheduleSlot>): List<SchoolCourse> {
+        notes: String, slots: List<ScheduleSlot>, remind: Boolean = false): List<SchoolCourse> {
         if (slots.isEmpty() || slots.any { it.weeks.isEmpty() }) throw SchoolFailure("每组安排至少选择一周。")
         val lesson = UUID.randomUUID().toString()
         val first = semester.start.with(TemporalAdjusters.previousOrSame(semester.weekStart))
@@ -17,8 +17,9 @@ object ManualSchedule {
             if (week !in 1..semester.weekCount) throw SchoolFailure("周次超出本学期。")
             SchoolCourse(lesson, name.trim(), first.plusWeeks((week - 1).toLong())
                 .plusDays(Math.floorMod(slot.day.value - semester.weekStart.value, 7).toLong()),
-                slot.start, slot.end, listOf(teacher.trim()), listOf(slot.location.trim()).filter { it.isNotEmpty() },
-                UUID.randomUUID().toString(), notes.trim(), true)
+                slot.start, slot.end, listOf(teacher.trim()).filter { it.isNotEmpty() },
+                listOf(slot.location.trim()).filter { it.isNotEmpty() },
+                UUID.randomUUID().toString(), notes.trim(), true, remind)
         } }
         CourseRules.validate(courses, DateRange(semester.start, semester.end))
         return courses

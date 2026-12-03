@@ -1,6 +1,10 @@
 package cn.ctgu.timetable
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -8,8 +12,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import cn.ctgu.timetable.school.*
 import java.time.DayOfWeek
 import java.time.LocalTime
@@ -17,32 +21,47 @@ import java.time.LocalTime
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boolean,
+    initial: SchoolCourse? = null,
     onDismiss: () -> Unit,
     onSave: (List<SchoolCourse>, Boolean, (String?) -> Unit) -> Unit) {
+    val initialSlot = remember(original, initial) {
+        when {
+            original != null -> ScheduleSlot(
+                semester.weekAt(original.date)?.let(::setOf) ?: emptySet(),
+                original.date.dayOfWeek, original.start, original.end,
+                original.rooms.joinToString("、"))
+            initial != null -> ScheduleSlot(
+                semester.weekAt(initial.date)?.let(::setOf) ?: emptySet(),
+                initial.date.dayOfWeek, initial.start, initial.end, "")
+            else -> ScheduleSlot(emptySet(), DayOfWeek.MONDAY, LocalTime.of(8, 0), LocalTime.of(10, 0), "")
+        }
+    }
     var name by remember { mutableStateOf(original?.name ?: "") }
     var teacher by remember { mutableStateOf(original?.teachers?.joinToString("、") ?: "") }
     var notes by remember { mutableStateOf(original?.notes ?: "") }
-    var slots by remember { mutableStateOf(listOf(ScheduleSlot(
-        original?.let { semester.weekAt(it.date)?.let(::setOf) } ?: emptySet(), original?.date?.dayOfWeek ?: DayOfWeek.MONDAY,
-        original?.start ?: LocalTime.of(8, 0), original?.end ?: LocalTime.of(10, 0), original?.rooms?.joinToString("、") ?: ""))) }
+    var slots by remember { mutableStateOf(listOf(initialSlot)) }
+    var remind by remember { mutableStateOf(original?.remind ?: false) }
     var weekPicker by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<String?>(null) }
     var discard by remember { mutableStateOf(false) }
     var timePicker by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> remind = granted }
     val dirty = name != (original?.name ?: "") || teacher != (original?.teachers?.joinToString("、") ?: "") ||
-        notes != (original?.notes ?: "") ||
-        slots != listOf(ScheduleSlot(original?.let { semester.weekAt(it.date)?.let(::setOf) } ?: emptySet(),
-            original?.date?.dayOfWeek ?: DayOfWeek.MONDAY, original?.start ?: LocalTime.of(8, 0), original?.end ?: LocalTime.of(10, 0), original?.rooms?.joinToString("、") ?: ""))
+        notes != (original?.notes ?: "") || remind != (original?.remind ?: false) ||
+        slots != listOf(initialSlot)
     val close = { if (!busy) { if (dirty) discard = true else onDismiss() } }
     fun submit(delete: Boolean = false) {
         error = null
         try {
-            val expanded = if (delete) emptyList() else ManualSchedule.expand(semester, name, teacher, notes, slots)
+            val expanded = if (delete) emptyList() else ManualSchedule.expand(semester, name, teacher, notes, slots, remind)
             val courses = if (original != null && expanded.isNotEmpty()) listOf(expanded.single().copy(
                 lessonId = original.lessonId, localId = original.localId, manual = original.manual,
                 teachers = if (teacher == original.teachers.joinToString("、")) original.teachers else expanded.single().teachers,
-                rooms = if (slots.single().location == original.rooms.joinToString("、")) original.rooms else expanded.single().rooms)) else expanded
+                rooms = if (slots.single().location == original.rooms.joinToString("、")) original.rooms else expanded.single().rooms,
+                remind = remind)) else expanded
             onSave(courses, delete) { failure -> if (failure == null) onDismiss() else error = failure }
         } catch (e: SchoolFailure) { error = e.message }
     }
@@ -51,7 +70,7 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                    Text(if (original == null) "添加课程" else "编辑这次上课",
+                    Text(if (original == null) "添加安排" else "编辑这次上课",
                         Modifier.fillMaxWidth().padding(horizontal = 56.dp), textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Box(Modifier.align(Alignment.CenterStart)) { HeaderButton("返回", enabled = !busy, onClick = close) }
@@ -61,9 +80,30 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("课程信息", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("课程名称") }, singleLine = true)
+                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("名称（课程或事件）") }, singleLine = true)
                     OutlinedTextField(teacher, { teacher = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("教师") }, singleLine = true)
                     OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("备注（选填）") }, minLines = 2, maxLines = 4)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("课前提醒", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "开始前 15 分钟发一条本地通知",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = remind,
+                            enabled = !busy,
+                            onCheckedChange = { on ->
+                                if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    remind = on
+                                }
+                            },
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text("上课安排", style = MaterialTheme.typography.titleMedium)
                     slots.forEachIndexed { index, slot ->

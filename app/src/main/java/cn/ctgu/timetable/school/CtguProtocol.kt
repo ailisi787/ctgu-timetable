@@ -39,6 +39,17 @@ object CtguProtocol {
         return minutesToTime(PERIOD_START[index])
     }
 
+    /** 点击课表空白处时，把这个时刻归到最近的一节课（落在课间则用下一节）。 */
+    fun periodFor(time: LocalTime): Pair<LocalTime, LocalTime> {
+        for (section in 1..12) {
+            val start = periodStart(section)
+            val end = periodEnd(section)
+            if (!time.isBefore(start) && time.isBefore(end)) return start to end
+            if (time.isBefore(start)) return start to end
+        }
+        return periodStart(12) to periodEnd(12)
+    }
+
     fun periodEnd(section: Int): LocalTime {
         val index = section.coerceIn(1, PERIOD_COUNT)
         return minutesToTime(PERIOD_END[index])

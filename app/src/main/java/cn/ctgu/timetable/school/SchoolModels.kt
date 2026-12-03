@@ -57,6 +57,8 @@ data class SchoolCourse(
     val localId: String? = null,
     val notes: String = "",
     val manual: Boolean = false,
+    /** 自己添加的安排是否在课前 15 分钟发本地提醒。 */
+    val remind: Boolean = false,
 )
 
 data class WeekPreview(
@@ -76,8 +78,10 @@ object CourseRules {
             if (course.date < range.start || course.date > range.end) {
                 throw SchoolFailure("课程日期超出所选学期或周次。")
             }
-            if (course.name.isBlank() || course.teachers.isEmpty() || course.teachers.any { it.isBlank() }) {
-                throw SchoolFailure("请填写课程名称和教师。")
+            if (course.name.isBlank()) throw SchoolFailure("请填写名称。")
+            // 自己添加的事件（取快递、开会等）不需要教师
+            if (!course.manual && (course.teachers.isEmpty() || course.teachers.any { it.isBlank() })) {
+                throw SchoolFailure("请填写教师。")
             }
             if (course.end <= course.start) throw SchoolFailure("「${course.name}」的结束时间应晚于开始时间。")
             if (course.start < LocalTime.of(8, 0) || course.end > LocalTime.of(22, 0))

@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 自己添加的课程/事件：课前 15 分钟的本地提醒
+        CourseReminders.ensureScheduled(this)
         val model = ViewModelProvider(this)[SchoolViewModel::class.java]
         setContent {
             TimetableHome(model)

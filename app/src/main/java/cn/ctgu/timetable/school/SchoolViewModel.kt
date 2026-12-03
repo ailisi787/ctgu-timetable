@@ -51,6 +51,7 @@ data class SchoolUiState(
     val syncReview: SyncReview? = null,
     val termPrompt: TermStartPrompt? = null,
     val warmupTick: Long = 0,
+    val warmupUrl: String? = null,
     val gradeReport: GradeReport? = null,
     val gradesLoading: Boolean = false,
     val gradesError: String? = null,
@@ -287,7 +288,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         worker.execute {
             try {
                 val active = requireSession(ticket)
-                val download = retryAfterWarmup(ticket) { SchoolApi(it).semester(term) }
+                val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { SchoolApi(it).semester(term) }
                 commitDownload(ticket, active, download, setCurrent = true)
             } catch (e: Exception) {
                 handleFailure(ticket, e)
@@ -316,7 +317,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         publish(ticket) { it.copy(status = "正在同步课表…") }
-        val download = retryAfterWarmup(ticket) { SchoolApi(it).semester(term) }
+        val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { SchoolApi(it).semester(term) }
         commitDownload(ticket, active, download, setCurrent = true)
     }
 
@@ -406,10 +407,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 回到前台时重新加载一次隐藏的教务网页，刷新 WAF 的 _WEU Cookie。 */
-    fun warmupSession() {
+    /** 重新加载隐藏的教务模块页，刷新 WAF 的 _WEU Cookie。 */
+    fun warmupSession(url: String = CTGU_WARMUP_URL) {
         if (state.signedIn && !state.storageProblem) {
-            state = state.copy(warmupTick = state.warmupTick + 1)
+            state = state.copy(warmupTick = state.warmupTick + 1, warmupUrl = url)
         }
     }
 
@@ -468,14 +469,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         return message.contains("安全校验") || message.contains("401") || message.contains("403")
     }
 
-    /** 第一次遇到安全校验失败时：重挂隐藏网页预热，等 Cookie 刷新后自动重试一次。 */
-    private fun <T> retryAfterWarmup(ticket: Long, block: (CtguSession) -> T): T {
+    /** 第一次遇到安全校验失败时：重挂对应模块的隐藏网页预热，等 Cookie 刷新后自动重试一次。 */
+    private fun <T> retryAfterWarmup(ticket: Long, warmupUrl: String, block: (CtguSession) -> T): T {
         val active = requireSession(ticket)
         return try {
             block(active)
         } catch (e: Exception) {
             if (!isSecurityFailure(e)) throw e
-            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1) }
+            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = warmupUrl) }
             Thread.sleep(4_000)
             epoch.check(ticket)
             try {
@@ -496,7 +497,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(gradesLoading = true, gradesError = null)
         worker.execute {
             try {
-                val report = retryAfterWarmup(ticket) { SchoolApi(it).grades() }
+                val report = retryAfterWarmup(ticket, CTGU_GRADE_WARMUP_URL) { SchoolApi(it).grades() }
                 publish(ticket) { it.copy(gradeReport = report, gradesLoading = false, gradesError = null) }
             } catch (e: Exception) {
                 if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
@@ -519,7 +520,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val active = requireSession(ticket)
                 // 只拉一次全量教室清单，用于构建校区/教学楼；具体节次占用按楼栋再查
-                allRooms = retryAfterWarmup(ticket) { SchoolApi(it).roomCatalog(date.toString()) }
+                allRooms = retryAfterWarmup(ticket, CTGU_ROOM_WARMUP_URL) { SchoolApi(it).roomCatalog(date.toString()) }
                 matrixRooms = emptyList()
                 publish(ticket) { ui ->
                     // 快速切日期时，旧的查询结果直接丢弃，只应用最后一次
@@ -586,7 +587,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val campusId = parts.getOrNull(0).orEmpty()
         val roomBuildingId = parts.getOrNull(1).orEmpty()
         try {
-            val rooms = retryAfterWarmup(ticket) {
+            val rooms = retryAfterWarmup(ticket, CTGU_ROOM_WARMUP_URL) {
                 SchoolApi(it).roomMatrix(date.toString(), campusId, roomBuildingId)
             }
             if (seq == roomRequestSeq) matrixRooms = rooms
@@ -686,7 +687,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(examsLoading = true, examsError = null)
         worker.execute {
             try {
-                val tasks = retryAfterWarmup(ticket) { SchoolApi(it).exams(term) }
+                val tasks = retryAfterWarmup(ticket, CTGU_EXAM_WARMUP_URL) { SchoolApi(it).exams(term) }
                 publish(ticket) { ui ->
                     // 查询期间切换了学期的话，不要把旧学期的考试写进新学期
                     if (ui.stored != null && ui.stored.download.semester.id != termId) {

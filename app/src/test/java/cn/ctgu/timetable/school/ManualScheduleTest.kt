@@ -57,9 +57,12 @@ class ManualScheduleTest {
         CourseRules.validate(listOf(existing) + custom, DateRange(semester.start, semester.end))
         assertEquals(1, custom.size)
     }
-    @Test fun courseAndTeacherRequiredButLocationOptional() {
+    @Test fun nameRequiredButTeacherOptionalForManualEvents() {
         assertThrows(SchoolFailure::class.java) { ManualSchedule.expand(semester, "", "老师", "", listOf(slot())) }
-        assertThrows(SchoolFailure::class.java) { ManualSchedule.expand(semester, "实验", " ", "", listOf(slot())) }
+        // 自己添加的事件（取快递、开会等）允许没有教师
+        val event = ManualSchedule.expand(semester, "取快递", " ", "", listOf(slot()))
+        assertEquals(1, event.size)
+        assertTrue(event.single().teachers.isEmpty())
     }
     @Test fun partialFirstWeekCannotCreateDatesBeforeSemester() {
         assertThrows(SchoolFailure::class.java) { ManualSchedule.expand(semester.copy(start = semester.start.plusDays(2)), "实验", "老师", "", listOf(slot(setOf(1), DayOfWeek.MONDAY))) }

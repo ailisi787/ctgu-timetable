@@ -61,6 +61,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +72,7 @@ import androidx.compose.ui.zIndex
 import cn.ctgu.timetable.school.CTGU_COOKIE_URL
 import cn.ctgu.timetable.school.CTGU_LOGIN_URL
 import cn.ctgu.timetable.school.CTGU_WARMUP_URL
+import cn.ctgu.timetable.school.CtguProtocol
 import com.kyant.backdrop.backdrops.layerBackdrop
 import cn.ctgu.timetable.liquid.LiquidBottomTab
 import cn.ctgu.timetable.liquid.LiquidBottomTabs
@@ -78,6 +81,8 @@ import cn.ctgu.timetable.school.SchoolCourse
 import cn.ctgu.timetable.school.SchoolViewModel
 import cn.ctgu.timetable.school.WeekPreview
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -147,7 +152,7 @@ fun TimetableHome(model: SchoolViewModel) {
                 AppUpdateOverlays(updateController)
                 if (state.signedIn) {
                     // 遇到 403 时 warmupTick 变化，重新挂载预热页刷新 WAF Cookie
-                    key(state.warmupTick) { SessionWarmer() }
+                    key(state.warmupTick) { SessionWarmer(state.warmupUrl ?: CTGU_WARMUP_URL) }
                 }
             }
         }
@@ -172,6 +177,7 @@ private fun SignedInWorkspace(
     var syncResult by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var editing by remember { mutableStateOf(false) }
     var editCourse by remember { mutableStateOf<SchoolCourse?>(null) }
+    var initialCourse by remember { mutableStateOf<SchoolCourse?>(null) }
     var detail by remember { mutableStateOf<SchoolCourse?>(null) }
     var now by remember { mutableStateOf(ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))) }
 
@@ -252,6 +258,7 @@ private fun SignedInWorkspace(
                     semester = semester,
                     original = editCourse,
                     busy = state.busy,
+                    initial = initialCourse,
                     onDismiss = { editing = false },
                     onSave = { courses, delete, done -> model.editCourses(semester, courses, editCourse, delete, done) },
                 )
@@ -299,8 +306,16 @@ private fun SignedInWorkspace(
                                                 hasAvailableUpdate = updateController.availableUpdate != null,
                                                 onChooseWeek = { chooseWeek = true },
                                                 onGoToWeek = goToWeek,
-                                                onAddCourse = { editCourse = null; editing = true },
+                                                onAddCourse = { editCourse = null; initialCourse = null; editing = true },
                                                 onOpenSettings = { settings = true },
+                                                onAddAt = { date, start, end ->
+                                                    if (!state.busy && state.viewingCurrent) {
+                                                        initialCourse = SchoolCourse(
+                                                            "", "", date, start, end, emptyList(), emptyList())
+                                                        editCourse = null
+                                                        editing = true
+                                                    }
+                                                },
                                                 onCourseClick = { detail = it },
                                                 onCourseLongClick = {
                                                     if (!state.busy && state.viewingCurrent) {
@@ -709,6 +724,7 @@ private fun TimetableTabContent(
     onChooseWeek: () -> Unit,
     onGoToWeek: (Int) -> Unit,
     onAddCourse: () -> Unit,
+    onAddAt: (LocalDate, LocalTime, LocalTime) -> Unit,
     onOpenSettings: () -> Unit,
     onCourseClick: (SchoolCourse) -> Unit,
     onCourseLongClick: (SchoolCourse) -> Unit,
@@ -809,6 +825,7 @@ private fun TimetableTabContent(
                         now = now,
                         onCourse = onCourseClick,
                         onEdit = onCourseLongClick,
+                        onAddAt = onAddAt,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1159,7 +1176,7 @@ private fun LoginPage(
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SessionWarmer() {
+private fun SessionWarmer(url: String) {
     val context = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
     DisposableEffect(Unit) {
@@ -1182,7 +1199,7 @@ private fun SessionWarmer() {
                         CookieManager.getInstance().flush()
                     }
                 }
-                loadUrl(CTGU_WARMUP_URL)
+                loadUrl(url)
                 web = this
             }
         },
@@ -1324,6 +1341,7 @@ private fun WeekTimeline(
     now: ZonedDateTime,
     onCourse: (SchoolCourse) -> Unit,
     onEdit: (SchoolCourse) -> Unit,
+    onAddAt: (LocalDate, LocalTime, LocalTime) -> Unit,
     modifier: Modifier,
 ) {
     val palette = LocalAppPalette.current
@@ -1458,6 +1476,26 @@ private fun WeekTimeline(
                                     }
                                     drawLine(palette.gridLine, Offset.Zero, Offset(0f, size.height), strokeWidth = 1f)
                                 }
+
+                                // 点击空白处：按点到的节次新建一个自定义安排
+                                Box(
+                                    Modifier
+                                        .matchParentSize()
+                                        .pointerInput(date) {
+                                            detectTapGestures { offset ->
+                                                val originPx = origin.toPx()
+                                                val totalPx = totalHeight.toPx()
+                                                if (totalPx <= 0f || offset.y < originPx) {
+                                                    return@detectTapGestures
+                                                }
+                                                val fraction = ((offset.y - originPx) / totalPx).coerceIn(0f, 1f)
+                                                val minutes = minutesForTimelineFraction(fraction)
+                                                val time = LocalTime.of(8, 0).plusMinutes(minutes.toLong())
+                                                val (start, end) = CtguProtocol.periodFor(time)
+                                                onAddAt(date, start, end)
+                                            }
+                                        }
+                                )
 
                                 layoutDayCourses(preview.courses.filter { it.date == date }).forEach { placed ->
                                     val course = placed.course

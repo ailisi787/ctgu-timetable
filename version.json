@@ -1,11 +1,11 @@
 {
-  "versionCode": 15,
-  "versionName": "1.1.5",
+  "versionCode": 16,
+  "versionName": "1.1.6",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 登录保持：前台每 10 分钟自动预热教务网页，回到前台先刷新再同步\n2. 课表同步遇到 401/403 自动预热并重试一次\n3. 预热后仍失败则明确提示重新登录，不再卡在安全校验错误\n4. 成绩、考试、空教室同样自动预热重试",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.5/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.5/ctgu-timetable-latest.apk",
+  "changelog": "1. 课表空白格点击即可新建自定义安排，支持删除与课前 15 分钟本地提醒\n2. 自定义事件不再要求填写教师\n3. 成绩/考试/空教室 401 时自动预热对应模块页并重试，修复成绩刷不出来\n4. 登录保持与前台自动预热继续保留",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.6/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.6/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

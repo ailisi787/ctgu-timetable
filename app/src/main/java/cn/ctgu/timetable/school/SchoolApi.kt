@@ -11,8 +11,11 @@ import java.net.URL
 const val CTGU_BASE_URL: String = "http://jwxt.ctgu.edu.cn"
 const val CTGU_LOGIN_URL: String = "$CTGU_BASE_URL/jwapp/sys/yjsrzfwapp/dbLogin/main.do"
 const val CTGU_PORTAL_URL: String = "$CTGU_BASE_URL/jwapp/sys/emaphome/portal/index.do"
-// 金智的 WAF cookie（_WEU）由课表页 JS 生成，同步前必须先让这个页面跑一遍。
+// 金智的 WAF cookie（_WEU）由模块页 JS 生成，请求各模块前先让对应的页面跑一遍。
 const val CTGU_WARMUP_URL: String = "$CTGU_BASE_URL/jwapp/sys/wdkb/*default/index.do"
+const val CTGU_GRADE_WARMUP_URL: String = "$CTGU_BASE_URL/jwapp/sys/cjcx/*default/index.do"
+const val CTGU_EXAM_WARMUP_URL: String = "$CTGU_BASE_URL/jwapp/sys/studentWdksapApp/*default/index.do"
+const val CTGU_ROOM_WARMUP_URL: String = "$CTGU_BASE_URL/jwapp/sys/kxjas/*default/index.do"
 const val CTGU_HOST: String = "jwxt.ctgu.edu.cn"
 const val MOBILE_UA: String =
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
