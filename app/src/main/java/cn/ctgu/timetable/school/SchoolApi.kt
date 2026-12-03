@@ -121,7 +121,18 @@ class SchoolApi(
         } catch (e: SchoolSessionExpired) {
             throw e
         } catch (_: SchoolFailure) {
-            null
+            // 调课接口偶尔被 WAF 拦一下，重试一次；仍失败就明确报错，
+            // 不能用「缺少调课」的课表覆盖已保存的数据。
+            try {
+                transport.post(pathChanges(), "$body&*order=-SQSJ")
+            } catch (e: SchoolSessionExpired) {
+                throw e
+            } catch (retry: SchoolFailure) {
+                throw SchoolFailure(
+                    "调课记录获取失败，本次同步已取消，原有课表保留。" +
+                        (retry.message?.let { "（$it）" } ?: "")
+                )
+            }
         }
         // 学校返回的周次可能超过默认 20 周，按实际周数扩展学期，避免校验把课表判为越界。
         val maxWeek = if (changesRoot != null) CtguProtocol.maxWeek(coursesRoot, changesRoot)

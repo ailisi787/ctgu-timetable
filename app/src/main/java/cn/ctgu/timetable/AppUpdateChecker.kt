@@ -377,13 +377,7 @@ internal class AppUpdateController(
 
     fun triggerCheck(manual: Boolean) {
         if (checking) return
-        if (manual) {
-            val cached = availableUpdate
-            if (cached != null) {
-                dialogUpdate = cached
-                return
-            }
-        }
+        // 手动检查必须重新请求：进程内缓存可能停在旧版本，导致看不到刚发布的新版
         checking = true
         AppUpdateChecker.executor.execute {
             val outcome = AppUpdateChecker.check(localVersionCode, localVersionName)

@@ -10,7 +10,10 @@ import cn.ctgu.timetable.school.SchoolViewModel
 class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
-        ViewModelProvider(this)[SchoolViewModel::class.java].checkAutomaticSync()
+        val model = ViewModelProvider(this)[SchoolViewModel::class.java]
+        // 后台待久了 WAF Cookie 会过期，回到前台先重新预热一次再自动同步
+        model.warmupSession()
+        model.checkAutomaticSync()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

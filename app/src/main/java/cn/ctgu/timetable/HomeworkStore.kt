@@ -49,7 +49,10 @@ internal class HomeworkStore(context: Context) {
     }
 
     private fun keyOf(item: HomeworkItem): String =
-        item.title.trim() + "|" + item.source.trim() + "|" +
+        // 接口条目的 id 已包含 classroomId + leaf + 截止时间，直接用它去重，
+        // 避免同名课程（不同班级）里标题/截止日相同的作业被合并掉
+        if (item.id.startsWith("ykt|")) item.id
+        else item.title.trim() + "|" + item.source.trim() + "|" +
             (item.deadlineMillis?.let { it / 86_400_000 } ?: item.deadlineText)
 
     /** 上次停留的雨课堂页面，下次打开网页时直接回到作业页。 */
@@ -59,9 +62,21 @@ internal class HomeworkStore(context: Context) {
         prefs.edit().putString(KEY_LAST_PAGE, url).apply()
     }
 
+    /** 用户在本机删除/清空的作业 id：下次同步时不要自动恢复。 */
+    fun deletedIds(): Set<String> =
+        prefs.getStringSet(KEY_DELETED, emptySet())?.toSet() ?: emptySet()
+
+    fun markDeleted(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val merged = (deletedIds() + ids).toList().takeLast(MAX_DELETED)
+        prefs.edit().putStringSet(KEY_DELETED, merged.toSet()).apply()
+    }
+
     private companion object {
         const val KEY_ITEMS = "items_v1"
         const val KEY_LAST_PAGE = "last_page"
+        const val KEY_DELETED = "deleted_ids"
+        const val MAX_DELETED = 500
     }
 }
 
@@ -138,7 +153,8 @@ internal object HomeworkParser {
             var date = runCatching {
                 LocalDate.of(today.year, m.groupValues[1].toInt(), m.groupValues[2].toInt())
             }.getOrNull() ?: return@let
-            if (date.isBefore(today.minusDays(30))) date = date.plusYears(1)
+            // 年末年初时「12月25日」指的是去年；已过去的日期保持过去，不要加一年显示成未来
+            if (date.isAfter(today.plusDays(180))) date = date.minusYears(1)
             val time = timeOf(m.groupValues[3], m.groupValues[4]) ?: LocalTime.of(23, 59)
             return m.value to LocalDateTime.of(date, time).atZone(zone).toInstant().toEpochMilli()
         }

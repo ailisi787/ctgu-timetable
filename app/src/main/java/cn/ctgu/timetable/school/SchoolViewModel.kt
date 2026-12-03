@@ -78,10 +78,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private val vault = LoginVault(application)
     private val store = LocalTimetableStore(TimetableDatabase.get(application).timetable())
     // Only the worker accesses the cookie. UI state never contains it.
-    private var session: CtguSession? = null
+    @Volatile private var session: CtguSession? = null
     private var schoolTermId: String? = null
     private var allRooms: List<FreeRoom> = emptyList()
     private var matrixRooms: List<FreeRoom> = emptyList()
+    // 空教室查询的请求序号：快速切日期/楼栋时只应用最后一次查询的结果
+    private var roomRequestSeq = 0
     private var pendingBackup: TimetableBackup? = null
     private val schedulePrefs = WeeklySync.prefs(application)
     private var observedResult = schedulePrefs.getLong("seen", 0)
@@ -149,7 +151,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     publish(ticket) {
                         it.copy(busy = false, signedIn = true, vaultProblem = false,
                             semesters = buildTermChoices(),
-                            termPrompt = choice?.let { c -> TermStartPrompt(c, 1) },
+                            termPrompt = choice?.let { c -> TermStartPrompt(c, suggestedWeek(c.semester)) },
                             status = "请填写当前教学周以完成首次同步。")
                     }
                 } else {
@@ -171,6 +173,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         pendingBackup = null
         WeeklySync.cancel(getApplication())
         val ticket = epoch.invalidate()
+        // 先在主线程清掉内存会话和加密 Cookie：清理若排在长网络任务后面，
+        // 进程被杀时会把登录态留在本机。
+        session = null
+        val firstClear = runCatching { vault.clear() }.isSuccess
         state = state.copy(
             busy = true, signedIn = false, status = "正在退出登录…", error = null, syncNotice = null,
             businesses = emptyList(), backupPreview = null, syncReview = null, termPrompt = null,
@@ -180,19 +186,31 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null,
         )
         worker.execute {
-            session = null
             try {
-                vault.clear()
-                // 本地会话之外，网页登录态也要一起清掉，否则退出后打开登录页仍是已登录。
-                runCatching {
-                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                    android.webkit.CookieManager.getInstance().flush()
-                }
+                if (!firstClear) vault.clear()
+                // 只清教务站的 Cookie，保留雨课堂等其他站点的登录态
+                clearCtguCookies()
+                allRooms = emptyList()
+                matrixRooms = emptyList()
                 publish(ticket) { it.copy(busy = false, vaultProblem = false, status = "已退出登录，本地课表保留。") }
             } catch (_: Exception) {
                 publish(ticket) { it.copy(busy = false, vaultProblem = true, error = "退出未完成，请再试一次。") }
             }
         }
+    }
+
+    /** 只清教务 jwxt 站点的 Cookie，避免连带退出雨课堂作业。 */
+    private fun clearCtguCookies() {
+        val manager = android.webkit.CookieManager.getInstance()
+        listOf("http://jwxt.ctgu.edu.cn/jwapp/", "http://jwxt.ctgu.edu.cn/").forEach { url ->
+            val cookie = runCatching { manager.getCookie(url) }.getOrNull().orEmpty()
+            cookie.split(";").map { it.trim().substringBefore("=") }.filter { it.isNotBlank() }
+                .forEach { name ->
+                    manager.setCookie(url, "$name=; Max-Age=0; Path=/jwapp")
+                    manager.setCookie(url, "$name=; Max-Age=0; Path=/")
+                }
+        }
+        manager.flush()
     }
 
     // ---------------------------------------------------------------- 学期
@@ -206,20 +224,24 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     fun selectSemester(choice: SemesterChoice) {
         if (state.busy || state.storageProblem) return
         val ticket = epoch.current()
-        val local = runCatching { store.load(choice.key) }.getOrNull()
-        if (local == null) {
-            // 新学期的开始日期未知，先问用户现在第几周
-            val guess = suggestedWeek()
-            state = state.copy(termPrompt = TermStartPrompt(choice, guess))
-            return
-        }
         state = state.copy(busy = true, notice = null)
         worker.execute {
-            val choices = store.semesters()
+            // Room 不允许主线程查询，已保存学期的读取放到工作线程
+            val local = runCatching { store.load(choice.key) }.getOrNull()
+            if (local == null) {
+                // 新学期的开始日期未知，先问用户现在第几周
+                val guess = suggestedWeek(choice.semester)
+                publish(ticket) {
+                    it.copy(busy = false, termPrompt = TermStartPrompt(choice, guess))
+                }
+                return@execute
+            }
+            val choices = runCatching { store.semesters() }.getOrDefault(emptyList())
             publish(ticket) {
                 val week = if (choice.key == it.currentKey) initialWeek(local.download.semester) else 1
                 it.copy(stored = local, preview = local.week(week), semesters = mergeChoices(choices, it.semesters),
-                    status = "已切换学期", busy = false)
+                    status = "已切换学期", busy = false,
+                    examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null)
             }
         }
     }
@@ -227,17 +249,22 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     /** 已同步过的学期也能重新校准：用新的「当前第几周」覆盖原来的开学日期并重新同步。 */
     fun recalibrateCurrentTerm() {
         if (state.busy || state.storageProblem) return
-        val stored = state.stored ?: run {
+        val displayed = state.stored ?: run {
             state = state.copy(notice = "请先同步一次课表。")
             return
         }
-        val choice = SemesterChoice(
-            stored.download.business,
-            stored.download.semester,
-            true,
-        )
-        val week = stored.download.semester.weekAt(LocalDate.now(SHANGHAI))?.coerceIn(1, 25) ?: 1
-        state = state.copy(termPrompt = TermStartPrompt(choice, week))
+        val ticket = epoch.current()
+        state = state.copy(busy = true)
+        worker.execute {
+            // 重新校准应该作用在数据库里的当前学期，而不是用户正在浏览的旧学期
+            val key = store.currentKey()
+            val current = key?.let { runCatching { store.load(it) }.getOrNull() } ?: displayed
+            publish(ticket) {
+                val week = current.download.semester.weekAt(LocalDate.now(SHANGHAI))?.coerceIn(1, 25) ?: 1
+                it.copy(busy = false, termPrompt = TermStartPrompt(
+                    SemesterChoice(current.download.business, current.download.semester, true), week))
+            }
+        }
     }
 
     fun cancelTermPrompt() {
@@ -270,6 +297,19 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun syncCurrentTerm(ticket: Long, active: CtguSession, automatic: Boolean, promptIfUnknown: Boolean) {
         val current = runCatching { store.load() }.getOrNull()
+        if (current == null && promptIfUnknown) {
+            // 没有本地课表时不能瞎猜开学日，先让用户填写当前教学周
+            val choice = currentTermChoice()
+            if (choice == null) {
+                publish(ticket) { it.copy(busy = false, status = "请选择要同步的学期。") }
+                return
+            }
+            publish(ticket) {
+                it.copy(busy = false, termPrompt = TermStartPrompt(choice, suggestedWeek(choice.semester)),
+                    status = "请填写当前教学周以完成首次同步。")
+            }
+            return
+        }
         val term = current?.download?.semester ?: currentTermChoice()?.semester
         if (term == null) {
             publish(ticket) { it.copy(busy = false, status = "请选择要同步的学期。") }
@@ -286,7 +326,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             publish(ticket) { it.copy(syncReview = review, busy = false, status = "请核对调课安排") }
             return
         }
-        val stored = epoch.commit(ticket) { store.save(active.account, download, System.currentTimeMillis()) }
+        val stored = epoch.commit(ticket) {
+            store.save(active.account, download, System.currentTimeMillis(), current = setCurrent)
+        }
         val choices = store.semesters()
         val currentKey = store.currentKey()
         WeeklySync.schedule(getApplication(), stored.successfulAt, ExistingWorkPolicy.REPLACE)
@@ -296,6 +338,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             current.copy(stored = stored, preview = stored.week(week), currentKey = currentKey,
                 currentSuccessfulAt = stored.successfulAt, semesters = mergeChoices(choices, current.semesters),
                 businesses = listOf(download.business), busy = false,
+                examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null,
                 status = "同步成功 · ${download.semester.weekCount} 周，共 ${stored.effectiveCourses.size} 次课。")
         }
     }
@@ -363,6 +406,13 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** 回到前台时重新加载一次隐藏的教务网页，刷新 WAF 的 _WEU Cookie。 */
+    fun warmupSession() {
+        if (state.signedIn && !state.storageProblem) {
+            state = state.copy(warmupTick = state.warmupTick + 1)
+        }
+    }
+
     fun checkAutomaticSync() {
         if (state.backupPreview != null || state.syncReview != null || state.termPrompt != null) return
         refreshBackgroundResult()
@@ -401,7 +451,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     ui.copy(syncReview = null, stored = stored, preview = stored.week(week), busy = false,
                         semesters = mergeChoices(choices, ui.semesters),
                         currentKey = semesterKey(stored.download.business.id, stored.download.semester.id),
-                        currentSuccessfulAt = stored.successfulAt, notice = "同步成功", status = "同步成功")
+                        currentSuccessfulAt = stored.successfulAt, notice = "同步成功", status = "同步成功",
+                        examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null)
                 }
             } catch (e: Exception) {
                 handleFailure(ticket, e)
@@ -411,6 +462,26 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---------------------------------------------------------------- 成绩 / 考试 / 空教室
 
+    /** 401/403 多半是 WAF 的 _WEU Cookie 过期，可以通过重新加载课表页刷新。 */
+    private fun isSecurityFailure(e: Exception): Boolean {
+        val message = (e as? SchoolFailure)?.message.orEmpty()
+        return message.contains("安全校验") || message.contains("401") || message.contains("403")
+    }
+
+    /** 第一次遇到安全校验失败时：重挂隐藏网页预热，等 Cookie 刷新后自动重试一次。 */
+    private fun <T> retryAfterWarmup(ticket: Long, block: (CtguSession) -> T): T {
+        val active = requireSession(ticket)
+        return try {
+            block(active)
+        } catch (e: Exception) {
+            if (!isSecurityFailure(e)) throw e
+            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1) }
+            Thread.sleep(3_500)
+            epoch.check(ticket)
+            block(requireSession(ticket))
+        }
+    }
+
     fun loadGrades(force: Boolean = false) {
         if (!state.signedIn || state.gradesLoading) return
         if (!force && state.gradeReport != null) return
@@ -418,10 +489,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(gradesLoading = true, gradesError = null)
         worker.execute {
             try {
-                val active = requireSession(ticket)
-                val report = SchoolApi(active).grades()
+                val report = retryAfterWarmup(ticket) { SchoolApi(it).grades() }
                 publish(ticket) { it.copy(gradeReport = report, gradesLoading = false, gradesError = null) }
             } catch (e: Exception) {
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "成绩查询失败。"
                     else "暂时无法获取成绩，请稍后重试。"
                 publish(ticket) { it.copy(gradesLoading = false, gradesError = message) }
@@ -430,8 +501,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadCampusAndRooms(force: Boolean = false) {
-        if (!state.signedIn || state.freeRoomsLoading) return
-        if (!force && allRooms.isNotEmpty()) return
+        if (!state.signedIn) return
+        if (!force && (state.freeRoomsLoading || allRooms.isNotEmpty())) return
+        val seq = ++roomRequestSeq
         val ticket = epoch.current()
         val date = state.freeRoomDate
         val keepBuilding = state.selectedBuildingId
@@ -440,18 +512,23 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val active = requireSession(ticket)
                 // 只拉一次全量教室清单，用于构建校区/教学楼；具体节次占用按楼栋再查
-                allRooms = SchoolApi(active).roomCatalog(date.toString())
+                allRooms = retryAfterWarmup(ticket) { SchoolApi(it).roomCatalog(date.toString()) }
                 matrixRooms = emptyList()
                 publish(ticket) { ui ->
-                    applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null), date)
+                    // 快速切日期时，旧的查询结果直接丢弃，只应用最后一次
+                    if (seq != roomRequestSeq) ui
+                    else applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null), date)
                 }
-                if (keepBuilding.isNotBlank()) {
-                    loadMatrix(ticket, active, date, keepBuilding)
+                if (keepBuilding.isNotBlank() && seq == roomRequestSeq) {
+                    loadMatrix(ticket, active, date, keepBuilding, seq)
                 }
             } catch (e: Exception) {
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "空教室查询失败。"
                     else "暂时无法获取空教室，请稍后重试。"
-                publish(ticket) { it.copy(freeRoomsLoading = false, freeRoomsError = message) }
+                publish(ticket) { ui ->
+                    if (seq != roomRequestSeq) ui else ui.copy(freeRoomsLoading = false, freeRoomsError = message)
+                }
             }
         }
     }
@@ -466,6 +543,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectBuilding(buildingId: String) {
         val date = state.freeRoomDate
+        val seq = ++roomRequestSeq
         if (buildingId.isBlank()) {
             matrixRooms = emptyList()
             state = applyRoomSelection(state.copy(selectedBuildingId = ""), date)
@@ -477,11 +555,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         worker.execute {
             try {
                 val active = requireSession(ticket)
-                loadMatrix(ticket, active, date, buildingId)
+                loadMatrix(ticket, active, date, buildingId, seq)
             } catch (e: Exception) {
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "空教室查询失败。"
                     else "暂时无法获取空教室，请稍后重试。"
-                publish(ticket) { it.copy(freeRoomsLoading = false, freeRoomsError = message) }
+                publish(ticket) { ui ->
+                    if (seq != roomRequestSeq) ui else ui.copy(freeRoomsLoading = false, freeRoomsError = message)
+                }
             }
         }
     }
@@ -493,17 +574,26 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** 查询某栋楼当天 1—12 节的占用（逐节查询后合并）。 */
-    private fun loadMatrix(ticket: Long, active: CtguSession, date: LocalDate, buildingId: String) {
+    private fun loadMatrix(ticket: Long, active: CtguSession, date: LocalDate, buildingId: String, seq: Int) {
         val parts = buildingId.split("|", limit = 2)
         val campusId = parts.getOrNull(0).orEmpty()
         val roomBuildingId = parts.getOrNull(1).orEmpty()
         try {
-            matrixRooms = SchoolApi(active).roomMatrix(date.toString(), campusId, roomBuildingId)
-            publish(ticket) { applyRoomSelection(it.copy(freeRoomsLoading = false, freeRoomsError = null), date) }
+            val rooms = retryAfterWarmup(ticket) {
+                SchoolApi(it).roomMatrix(date.toString(), campusId, roomBuildingId)
+            }
+            if (seq == roomRequestSeq) matrixRooms = rooms
+            publish(ticket) { ui ->
+                if (seq != roomRequestSeq) ui
+                else applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null), date)
+            }
         } catch (e: Exception) {
+            if (e is SchoolSessionExpired) { handleFailure(ticket, e); return }
             val message = if (e is SchoolFailure) e.message ?: "教室占用查询失败。"
                 else "暂时无法获取教室占用，请稍后重试。"
-            publish(ticket) { it.copy(freeRoomsLoading = false, freeRoomsError = message) }
+            publish(ticket) { ui ->
+                if (seq != roomRequestSeq) ui else ui.copy(freeRoomsLoading = false, freeRoomsError = message)
+            }
         }
     }
 
@@ -585,13 +675,21 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             state = state.copy(examsError = "请先同步课表，确定学期后再查考试。")
             return
         }
+        val termId = term.id
         state = state.copy(examsLoading = true, examsError = null)
         worker.execute {
             try {
-                val active = requireSession(ticket)
-                val tasks = SchoolApi(active).exams(term)
-                publish(ticket) { it.copy(examTasks = tasks, examsLoaded = true, examsLoading = false, examsError = null) }
+                val tasks = retryAfterWarmup(ticket) { SchoolApi(it).exams(term) }
+                publish(ticket) { ui ->
+                    // 查询期间切换了学期的话，不要把旧学期的考试写进新学期
+                    if (ui.stored != null && ui.stored.download.semester.id != termId) {
+                        ui.copy(examsLoading = false)
+                    } else {
+                        ui.copy(examTasks = tasks, examsLoaded = true, examsLoading = false, examsError = null)
+                    }
+                }
             } catch (e: Exception) {
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "考试安排查询失败。"
                     else "暂时无法获取考试安排，请稍后重试。"
                 publish(ticket) { it.copy(examsLoading = false, examsError = message) }
@@ -668,6 +766,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             publish(ticket) { it.copy(stored = current, preview = current.week(initialWeek(current.download.semester)),
                 semesters = mergeChoices(choices, it.semesters), currentKey = key,
                 currentSuccessfulAt = current.successfulAt, storageProblem = false,
+                examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null,
                 notice = "课表已恢复。", status = "已恢复") }
         }
     }
@@ -707,7 +806,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val message = if (e is SchoolFailure) e.message ?: "操作失败，请重试。"
             else "本次操作未完成，请重试。原有课表已保留。"
         approve(ticket, message)
-        val needsWarmup = message.contains("403")
+        val needsWarmup = message.contains("401") || message.contains("403") || message.contains("安全校验")
         publish(ticket) {
             it.copy(busy = false, error = message, status = "本次操作失败，本地课表保留。",
                 warmupTick = if (needsWarmup) it.warmupTick + 1 else it.warmupTick)
@@ -736,7 +835,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun currentTermChoice(): SemesterChoice? {
         val now = LocalDate.now(SHANGHAI)
-        val guessed = if (now.monthValue >= 8) "${now.year}-${now.year + 1}-1" else "${now.year - 1}-${now.year}-2"
+        // 1 月仍属于秋季第 1 学期（春季一般 2 月下旬才开学），不要猜成第 2 学期
+        val guessed = when {
+            now.monthValue >= 8 -> "${now.year}-${now.year + 1}-1"
+            now.monthValue == 1 -> "${now.year - 1}-${now.year}-1"
+            else -> "${now.year - 1}-${now.year}-2"
+        }
         val id = schoolTermId ?: guessed
         return buildTermChoices().firstOrNull { it.semester.id == id }
             ?: SemesterChoice(
@@ -746,10 +850,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             )
     }
 
-    private fun suggestedWeek(): Int {
-        val stored = state.stored ?: return 1
-        return stored.download.semester.weekAt(LocalDate.now(SHANGHAI))?.coerceIn(1, stored.download.semester.weekCount) ?: 1
-    }
+    /** 目标学期自己的「现在是第几周」，不要从另一个正在浏览的学期借值。 */
+    private fun suggestedWeek(semester: Semester): Int =
+        semester.weekAt(LocalDate.now(SHANGHAI))?.coerceIn(1, semester.weekCount) ?: 1
 
     private fun initialWeek(semester: Semester): Int =
         semester.weekAt(LocalDate.now(SHANGHAI)) ?: if (LocalDate.now(SHANGHAI) < semester.start) 1 else semester.weekCount
@@ -782,7 +885,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                         ui.preview?.week ?: 1 else local?.let { initialWeek(it.download.semester) } ?: 1
                     ui.copy(stored = local, preview = local?.week(week), signedIn = signedIn,
                         currentKey = currentKey, currentSuccessfulAt = current?.successfulAt,
-                        semesters = mergeChoices(ui.semesters, choices), syncNotice = result to error)
+                        semesters = mergeChoices(ui.semesters, choices), syncNotice = result to error,
+                        examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null)
                 }
             } catch (_: Exception) {
                 publish(ticket) { it.copy(syncNotice = result to "本地课表读取失败，请重新打开应用。") }

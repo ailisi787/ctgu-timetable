@@ -8,6 +8,7 @@ import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 data class StoredSemester(val download: SemesterDownload, val successfulAt: Long, val effectiveCourses: List<SchoolCourse> = download.courses) {
     fun week(number: Int): WeekPreview {
@@ -185,22 +186,47 @@ class LocalTimetableStore(private val dao: TimetableDao) {
                 throw SchoolFailure("课表已发生变化，请取消后重新同步。原有安排已保留。")
             require(useSchool.all { id -> review.conflicts.any { it.id == id } })
             val row = review.baseline.snapshots.single { it.id == semesterKey(review.download.business.id, review.download.semester.id) }
+            val oldStart = LocalDate.parse(row.startDate)
+            val newSemester = review.download.semester
+            // 学期开学日调整（重新校准）时，本地修改跟着平移相同的天数，仍落在对应的那一节课上
+            val deltaDays = ChronoUnit.DAYS.between(oldStart, newSemester.start)
             review.conflicts.forEach { conflict ->
+                if (conflict.id in useSchool) {
+                    // 采用学校新安排：丢弃本地修改
+                    conflict.local.forEach { dao.removeChange(it.id) }
+                    return@forEach
+                }
+                // 保留我的安排：逐条处理，绝不整组删掉学校的新课表
                 conflict.local.forEach { local ->
                     val change = review.baseline.changes.single { it.id == local.id }
-                    if (conflict.id in useSchool || local.deleted) dao.removeChange(local.id)
-                    else dao.putChanges(listOf(change.copy(originalKey = null)))
-                }
-                if (conflict.id !in useSchool) {
-                    // The user explicitly chooses the entire displayed group; never guess a one-to-one match.
-                    dao.putChanges(conflict.school.map { course ->
-                        LocalChangeRow(java.util.UUID.randomUUID().toString(), scope(row), key(course), true, payload(course))
-                    })
+                    val original = unpack(change)
+                    val shifted = if (deltaDays != 0L) original.copy(date = original.date.plusDays(deltaDays)) else original
+                    if (local.deleted) {
+                        // 用户删掉的那一节：把平移后同一天的学校课程也隐藏
+                        hideSchoolOn(dao, scope(row), review.download, shifted)
+                        dao.removeChange(local.id)
+                    } else if (shifted.date.isBefore(newSemester.start) || shifted.date.isAfter(newSemester.end)) {
+                        // 平移后仍在新学期范围外，保留不了，跳过这一条
+                        dao.removeChange(local.id)
+                    } else {
+                        dao.putChanges(listOf(change.copy(originalKey = null, payload = payload(shifted))))
+                        // 只隐藏同一天、同一门课的学校条目，用户改的时间和地点得以保留
+                        hideSchoolOn(dao, scope(row), review.download, shifted)
+                    }
                 }
             }
             result = save(account, review.download, now)
         }
         return result!!
+    }
+
+    /** 隐藏学校课表中与本地安排「同一天 + 同一门课」的条目（用于保留本地修改）。 */
+    private fun hideSchoolOn(dao: TimetableDao, scope: String, download: SemesterDownload, local: SchoolCourse) {
+        download.courses.filter { it.lessonId == local.lessonId && it.date == local.date }
+            .forEach { course ->
+                dao.putChanges(listOf(LocalChangeRow(
+                    java.util.UUID.randomUUID().toString(), scope, key(course), true, payload(course))))
+            }
     }
 
     private fun scope(row: SnapshotRow) = encode(listOf(row.ownerKey, row.businessId, row.semesterId))

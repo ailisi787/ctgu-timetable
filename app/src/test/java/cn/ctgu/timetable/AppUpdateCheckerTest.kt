@@ -12,13 +12,18 @@ class AppUpdateCheckerTest {
         val repoJson = File("../version.json").takeIf { it.exists() } ?: File("version.json")
         assertTrue("version.json must exist at repository root", repoJson.exists())
 
-        val info = AppUpdateChecker.parseVersionManifest(repoJson.readText(Charsets.UTF_8))
-        assertEquals(1, info.versionCode)
-        assertEquals("1.0.0", info.versionName)
-        assertFalse(info.isNewerThan(1, "1.0.0"))
-        assertTrue(info.isNewerThan(0, "0.9.9"))
+        val raw = repoJson.readText(Charsets.UTF_8)
+        val info = AppUpdateChecker.parseVersionManifest(raw)
+        // 断言与仓库里的 version.json 保持一致，发版改版本号时不用再改测试
+        val expected = com.google.gson.JsonParser.parseString(raw).asJsonObject
+        val expectedCode = expected.get("versionCode").asInt
+        val expectedName = expected.get("versionName").asString
+        assertEquals(expectedCode, info.versionCode)
+        assertEquals(expectedName, info.versionName)
+        assertFalse(info.isNewerThan(expectedCode, expectedName))
+        assertTrue(info.isNewerThan(expectedCode - 1, expectedName))
         assertTrue(info.isMandatoryFor(0))
-        assertFalse(info.isMandatoryFor(1))
+        assertFalse(info.isMandatoryFor(expectedCode))
     }
 
     @Test

@@ -447,6 +447,8 @@ private fun SignedInWorkspace(
                                     onTabSelected = { activeTabName = AppTab.entries[it].name },
                                     backdrop = glassBackdrop,
                                     tabsCount = AppTab.entries.size,
+                                    // 跟随 App 内选择的主题，而不是系统深浅色
+                                    isLightTheme = !palette.isDark,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .navigationBarsPadding()

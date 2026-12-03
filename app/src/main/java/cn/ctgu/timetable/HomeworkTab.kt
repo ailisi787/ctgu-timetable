@@ -175,6 +175,16 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     var pasteText by remember { mutableStateOf("") }
     var autoNote by remember { mutableStateOf<String?>(null) }
     var lastAutoAt by remember { mutableStateOf(0L) }
+    var pendingDelete by remember { mutableStateOf<HomeworkItem?>(null) }
+    var nowTick by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    // 倒计时每 30 秒刷新一次，截止时不需要切页也能变成「已截止」
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            nowTick = System.currentTimeMillis()
+        }
+    }
     val api = remember { YuketangApi() }
     val scope = rememberCoroutineScope()
     var syncing by remember { mutableStateOf(false) }
@@ -194,7 +204,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
         if (manual) importing = true
         view.evaluateJavascript(SCRAPE_SCRIPT) { raw ->
             if (manual) importing = false
-            val parsed = HomeworkParser.parseAuto(parseScraped(raw))
+            val blocked = store.deletedIds()
+            val parsed = HomeworkParser.parseAuto(parseScraped(raw)).filterNot { it.id in blocked }
             android.util.Log.i("YUKETANG", "autoSync manual=$manual raw=${raw?.take(180)} parsed=${parsed.size}")
             if (parsed.isEmpty()) {
                 if (manual) message = "这一页没有识别到带截止时间的作业，先打开课程里的作业页面再试。"
@@ -223,9 +234,12 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             val result = withContext(Dispatchers.IO) { runCatching { api.syncAll() } }
             syncing = false
             result.onSuccess { incoming ->
-                // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里
+                // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里；
+                // 用户手动删除过的 id 不再恢复。
+                val blocked = store.deletedIds()
+                val fresh = incoming.filterNot { it.id in blocked }
                 val kept = items.filter { !it.id.startsWith("ykt|") }
-                val merged = store.merge(kept, incoming)
+                val merged = store.merge(kept, fresh)
                 items = merged
                 store.save(merged)
                 val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
@@ -248,6 +262,33 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) {
         val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
         if (cookie.contains("sessionid") || cookie.contains("university_id")) syncAll()
+    }
+
+    pendingDelete?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除作业") },
+            text = {
+                Text(
+                    "确定从清单里删除「${target.title.take(40)}」吗？\n只影响本机显示，不会改动雨课堂里的作业。",
+                    fontSize = 13.sp,
+                    color = palette.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.markDeleted(listOf(target.id))
+                    val next = items.filterNot { it.id == target.id }
+                    items = next
+                    store.save(next)
+                    pendingDelete = null
+                    syncNote = "已删除「${target.title.take(16)}」"
+                }) { Text("删除", color = palette.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+            },
+        )
     }
 
     message?.let { text ->
@@ -419,7 +460,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                                         "JSON.stringify({app:(document.getElementById('app')||{innerHTML:''}).innerHTML.length," +
                                             "scripts:document.scripts.length,ready:document.readyState})"
                                     ) { info -> android.util.Log.i("YUKETANG", "dom=$info") }
-                                    val n = len?.toIntOrNull() ?: -1
+                                    val n = len?.trim()?.trim('"')?.toIntOrNull() ?: -1
                                     if (n in 0..40) {
                                         message = "雨课堂网页没有正常加载，可以点右上角「浏览器」打开，或稍后重试。"
                                     }
@@ -481,6 +522,10 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
+                onRelease = { view ->
+                    runCatching { view.destroy() }
+                    if (web === view) web = null
+                },
             )
         }
         return
@@ -560,6 +605,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
+                            store.markDeleted(items.map { it.id })
                             items = emptyList()
                             store.save(items)
                         }
@@ -603,16 +649,13 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     items(items.size, key = { idx -> items[idx].id }) { idx ->
                         HomeworkCard(
                             item = items[idx],
+                            now = nowTick,
                             onOpen = {
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(items[idx].url)))
                                 }
                             },
-                            onDelete = {
-                                val next = items.toMutableList().also { it.removeAt(idx) }
-                                items = next
-                                store.save(next)
-                            },
+                            onDelete = { pendingDelete = items[idx] },
                         )
                     }
                     item(key = "bottom") { Spacer(Modifier.height(16.dp)) }
@@ -624,12 +667,12 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HomeworkCard(item: HomeworkItem, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun HomeworkCard(item: HomeworkItem, now: Long, onOpen: () -> Unit, onDelete: () -> Unit) {
     val palette = LocalAppPalette.current
-    val countdown = HomeworkParser.countdownText(item.deadlineMillis)
-    val ended = item.deadlineMillis != null && item.deadlineMillis <= System.currentTimeMillis()
+    val countdown = HomeworkParser.countdownText(item.deadlineMillis, now)
+    val ended = item.deadlineMillis != null && item.deadlineMillis <= now
     val urgent = !ended && item.deadlineMillis != null &&
-        item.deadlineMillis - System.currentTimeMillis() <= 24 * 60 * 60 * 1000
+        item.deadlineMillis - now <= 24 * 60 * 60 * 1000
 
     Surface(
         shape = RoundedCornerShape(12.dp),

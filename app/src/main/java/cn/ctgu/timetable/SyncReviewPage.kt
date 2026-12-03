@@ -34,6 +34,10 @@ internal fun SyncReviewPage(review: SyncReview, busy: Boolean, cancel: () -> Uni
                                 RadioButton(conflict.id !in useSchool, onClick = { useSchool = useSchool - conflict.id }, enabled = !busy)
                                 Text("保留我的安排")
                             }
+                            Text(
+                                "学期开学日调整时，本地安排会跟着平移；学校其他日期的课程仍会保留。",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                             conflict.local.forEach { local ->
                                 CourseComparison(local.course, if (local.deleted) "已删除，不再上课" else null)
                             }

@@ -286,7 +286,8 @@ object CtguProtocol {
                 SemesterGradeGroup(
                     semesterId = id,
                     semesterLabel = list.first().label,
-                    semesterGp = if (gpaCredits > 0 && weighted > 0) "%.2f".format(weighted / gpaCredits) else "—",
+                    // 全部课程绩点为 0（全部不及格）时加权和也是 0，仍应显示 0.00
+                    semesterGp = if (gpaCredits > 0) "%.2f".format(weighted / gpaCredits) else "—",
                     semesterCredits = if (credits > 0) "%.1f".format(credits) else "—",
                     lessons = list.map { it.item },
                 )
@@ -297,7 +298,7 @@ object CtguProtocol {
         val gpaCredits = gradedEntries.sumOf { it.credit!! }
         val totalWeighted = gradedEntries.sumOf { it.credit!! * it.gp!! }
         return GradeReport(
-            totalGp = if (gpaCredits > 0 && totalWeighted > 0) "%.2f".format(totalWeighted / gpaCredits) else "—",
+            totalGp = if (gpaCredits > 0) "%.2f".format(totalWeighted / gpaCredits) else "—",
             totalCredits = if (totalCredits > 0) "%.1f".format(totalCredits) else "—",
             semesters = semesterGroups,
         )

@@ -70,6 +70,13 @@ class WeeklySyncWorker(context: Context, parameters: WorkerParameters) : Worker(
                         return@submit Result.success()
                     }
                     WeeklySync.attempt(applicationContext)
+                    // 学校可能已经换学期：旧学期也能查，不能拿它刷成功时间掩盖换学期
+                    val liveTerm = runCatching { SchoolApi(login).currentTermId() }.getOrNull()
+                    if (liveTerm != null && liveTerm != local.download.semester.id) {
+                        WeeklySync.result(applicationContext, "学校已切换到新学期，请打开应用同步新课表。")
+                        WeeklySync.schedule(applicationContext, local.successfulAt, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                        return@submit Result.success()
+                    }
                     val downloaded = SchoolApi(login).semester(local.download.semester)
                     SchoolWorkQueue.accountEpoch.commit(ticket) {
                         guard()
@@ -79,6 +86,8 @@ class WeeklySyncWorker(context: Context, parameters: WorkerParameters) : Worker(
                     }
                     Result.success()
                 } catch (e: SchoolSessionExpired) {
+                    // 后台确认会话失效时清掉保存的会话，下次打开应用会回到登录页
+                    runCatching { LoginVault(applicationContext).clear() }
                     WeeklySync.result(applicationContext, "登录已失效，请打开应用重新登录教务。")
                     Result.success()
                 } catch (e: Exception) {

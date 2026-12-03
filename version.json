@@ -1,14 +1,11 @@
 {
-  "versionCode": 13,
-  "versionName": "1.1.3",
+  "versionCode": 14,
+  "versionName": "1.1.4",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 作业全自动同步：打开作业页签直接拉取所有课程的作业与截止时间，无需手动导入
-2. 只显示与雨课堂「未完成」一致的作业（30 天内到期），已完成的旧作业自动移除
-3. 修复雨课堂网页登录后内容区高度塌成 0（100vh=0）
-4. 修复网页识别结果的 JSON 解析失败，保留「识别本页」兜底",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.3/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.3/ctgu-timetable-latest.apk",
+  "changelog": "1. 修复学期切换后考试页串学期、离线学期打不开、退出登录连带退出雨课堂\n2. 修复登录过期清空作业、删除的作业自动恢复、成绩页 401 自动预热重试\n3. 修复学期校准导致本地修改丢失、调课失败被静默忽略\n4. 修复 GPA 0 分显示、空教室切日期错位、深色主题导航看不清等问题",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.4/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.4/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

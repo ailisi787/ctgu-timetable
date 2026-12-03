@@ -42,8 +42,11 @@ internal class YuketangApi {
 
     private fun courses(cookie: String): List<Course> {
         val root = JsonParser.parseString(get(cookie, "/v/course_meta/learning_list/")).asJsonObject
-        val array = root.get("data")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
-        return array.mapNotNull { element ->
+        val data = root.get("data")
+        // 登录过期时接口会返回 HTTP 200 + {"url":"/login/weixinapp/...","op":"mobile_redirect"}，
+        // 这不能当成「没有课程」，否则同步会把作业清单清空。
+        if (data == null || !data.isJsonArray) throw SessionExpired()
+        return data.asJsonArray.mapNotNull { element ->
             val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val id = obj.long("classroom_id") ?: return@mapNotNull null
             val name = obj.string("course_name") ?: obj.string("classroom_name") ?: return@mapNotNull null
@@ -52,18 +55,20 @@ internal class YuketangApi {
     }
 
     private fun courseTodos(cookie: String, course: Course, now: Long): List<HomeworkItem> {
-        val detail = JsonParser
+        val detailRoot = JsonParser
             .parseString(get(cookie, "/v2/api/web/classrooms/${course.classroomId}?role=5"))
             .asJsonObject
-            .get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyList()
+        val detail = detailRoot.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: if (detailRoot.has("op") || detailRoot.has("url")) throw SessionExpired() else return emptyList()
         val sku = detail.long("free_sku_id") ?: return emptyList()
         val root = JsonParser
             .parseString(
                 get(cookie, "/c27/online_courseware/course/classroom/${course.classroomId}/$sku/todo_list/?client_type=h5")
             )
             .asJsonObject
-        val array = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
-            ?.get("result")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        val data = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: if (root.has("op") || root.has("url")) throw SessionExpired() else return emptyList()
+        val array = data.get("result")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         return array.mapNotNull { element ->
             val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             // type=5 是作业卷；0/7 是课程视频节点、导论等，不算作业
