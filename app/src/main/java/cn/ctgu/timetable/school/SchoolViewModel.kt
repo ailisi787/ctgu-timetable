@@ -287,7 +287,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         worker.execute {
             try {
                 val active = requireSession(ticket)
-                val download = SchoolApi(active).semester(term)
+                val download = retryAfterWarmup(ticket) { SchoolApi(it).semester(term) }
                 commitDownload(ticket, active, download, setCurrent = true)
             } catch (e: Exception) {
                 handleFailure(ticket, e)
@@ -316,7 +316,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         publish(ticket) { it.copy(status = "正在同步课表…") }
-        val download = SchoolApi(active).semester(term)
+        val download = retryAfterWarmup(ticket) { SchoolApi(it).semester(term) }
         commitDownload(ticket, active, download, setCurrent = true)
     }
 
@@ -476,9 +476,16 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: Exception) {
             if (!isSecurityFailure(e)) throw e
             publish(ticket) { it.copy(warmupTick = it.warmupTick + 1) }
-            Thread.sleep(3_500)
+            Thread.sleep(4_000)
             epoch.check(ticket)
-            block(requireSession(ticket))
+            try {
+                block(requireSession(ticket))
+            } catch (retry: Exception) {
+                // 预热后仍然 401/403：会话基本已经失效，明确退出让用户重新登录，
+                // 而不是停在一个永远重试失败的「安全校验」错误上。
+                if (isSecurityFailure(retry)) throw SchoolSessionExpired()
+                throw retry
+            }
         }
     }
 

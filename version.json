@@ -1,11 +1,11 @@
 {
-  "versionCode": 14,
-  "versionName": "1.1.4",
+  "versionCode": 15,
+  "versionName": "1.1.5",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 修复学期切换后考试页串学期、离线学期打不开、退出登录连带退出雨课堂\n2. 修复登录过期清空作业、删除的作业自动恢复、成绩页 401 自动预热重试\n3. 修复学期校准导致本地修改丢失、调课失败被静默忽略\n4. 修复 GPA 0 分显示、空教室切日期错位、深色主题导航看不清等问题",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.4/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.4/ctgu-timetable-latest.apk",
+  "changelog": "1. 登录保持：前台每 10 分钟自动预热教务网页，回到前台先刷新再同步\n2. 课表同步遇到 401/403 自动预热并重试一次\n3. 预热后仍失败则明确提示重新登录，不再卡在安全校验错误\n4. 成绩、考试、空教室同样自动预热重试",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.5/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.5/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }
