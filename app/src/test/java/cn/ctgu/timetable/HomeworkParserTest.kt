@@ -44,6 +44,32 @@ class HomeworkParserTest {
     }
 
     @Test
+    fun stripsTrailingDeadlineWord() {
+        val items = HomeworkParser.parse(scraped("大学物理 作业 12月8日 23:59 截止"), now)
+        assertEquals("大学物理 作业", items.single().title)
+    }
+
+    @Test
+    fun stripsRelativeDaysSuffix() {
+        val items = HomeworkParser.parse(scraped("第六章作业卷 2026-12-14 15:59 截止（11天后）"), now)
+        assertEquals("第六章作业卷", items.single().title)
+    }
+
+    @Test
+    fun autoParseKeepsOnlyHomeworkWithDeadline() {
+        val items = HomeworkParser.parseAuto(
+            scraped(
+                "高等数学 作业 4.2 12月5日 23:59",
+                "课程简介 12月8日",
+                "大学物理 课后习题 12月9日",
+                "没有时间 的作业",
+            ),
+            now,
+        )
+        assertEquals(listOf("高等数学 作业 4.2", "大学物理 课后习题"), items.map { it.title })
+    }
+
+    @Test
     fun sortsByDeadlineAndFormatsCountdown() {
         val items = HomeworkParser.parse(
             scraped("B 作业 12月9日", "A 作业 12月3日", "无时间作业"),

@@ -39,16 +39,29 @@ internal class HomeworkStore(context: Context) {
     }
 
     fun merge(existing: List<HomeworkItem>, incoming: List<HomeworkItem>): List<HomeworkItem> {
-        val byId = LinkedHashMap<String, HomeworkItem>()
-        existing.forEach { byId[it.id] = it }
-        incoming.forEach { byId[it.id] = it }
-        return byId.values.sortedWith(
+        // 用「标题 + 截止时间」去重：同一条作业在不同页面被识别到也只保留一份。
+        val byKey = LinkedHashMap<String, HomeworkItem>()
+        existing.forEach { byKey[keyOf(it)] = it }
+        incoming.forEach { byKey[keyOf(it)] = it }
+        return byKey.values.sortedWith(
             compareBy<HomeworkItem> { it.deadlineMillis ?: Long.MAX_VALUE }.thenBy { it.title }
         )
     }
 
+    private fun keyOf(item: HomeworkItem): String =
+        item.title.trim() + "|" + item.source.trim() + "|" +
+            (item.deadlineMillis?.let { it / 86_400_000 } ?: item.deadlineText)
+
+    /** 上次停留的雨课堂页面，下次打开网页时直接回到作业页。 */
+    fun lastPage(): String? = prefs.getString(KEY_LAST_PAGE, null)
+
+    fun saveLastPage(url: String) {
+        prefs.edit().putString(KEY_LAST_PAGE, url).apply()
+    }
+
     private companion object {
         const val KEY_ITEMS = "items_v1"
+        const val KEY_LAST_PAGE = "last_page"
     }
 }
 
@@ -67,6 +80,9 @@ internal object HomeworkParser {
 
     private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
 
+    /** 自动识别时，文本里要出现这些词才当作作业，避免把课程介绍/公告收进来。 */
+    private val AUTO_KEYWORDS = Regex("作业|习题|练习|提交|截止|待办|任务|报告|论文|测验")
+
     fun parse(scraped: List<ScrapedHomework>, now: Long = System.currentTimeMillis()): List<HomeworkItem> {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val result = LinkedHashMap<String, HomeworkItem>()
@@ -80,6 +96,9 @@ internal object HomeworkParser {
                 .replace(Regex("\\s+"), " ")
                 .trim()
                 .trim(',', '，', '.', '。', ':', '：', ';', '；')
+            // 去掉被日期分隔后残留在末尾的「截止 / 截止时间 / （11天后）」等词
+            title = title.replace(Regex("\\s*[（(]\\s*\\d+\\s*天后\\s*[）)]"), " ")
+            title = title.replace(Regex("\\s*(截止时间|截止日期|截止|截至)\\s*$"), "").trim()
             if (title.isBlank()) title = item.pageTitle.ifBlank { "雨课堂作业" }
             val id = "${title}|${deadline?.second ?: ""}|${item.url}"
             result[id] = HomeworkItem(
@@ -95,6 +114,16 @@ internal object HomeworkParser {
         return result.values.sortedWith(
             compareBy<HomeworkItem> { it.deadlineMillis ?: Long.MAX_VALUE }.thenBy { it.title }
         )
+    }
+
+    /** 自动识别：只收「像作业 + 有截止时间」的条目，避免把普通课程内容也导进清单。 */
+    fun parseAuto(scraped: List<ScrapedHomework>, now: Long = System.currentTimeMillis()): List<HomeworkItem> {
+        return parse(scraped, now).filter { item ->
+            item.deadlineMillis != null && (
+                AUTO_KEYWORDS.containsMatchIn(item.title) ||
+                    AUTO_KEYWORDS.containsMatchIn(item.source)
+                )
+        }
     }
 
     private fun findDeadline(text: String, today: LocalDate): Pair<String, Long>? {

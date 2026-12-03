@@ -35,9 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,13 +54,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 private const val YUKETANG_HOME = "https://changjiang.yuketang.cn/"
 private const val YUKETANG_HOST = "changjiang.yuketang.cn"
 
-/** 雨课堂是 950px 桌面布局，且 html/body 的 100% 高度在 WebView 里会解析成 0：
- *  按视口宽度缩放并把高度写成 px，即可让页面完整显示；SPA 页面变宽/变窄时也会重新适配。 */
+/** 雨课堂是 950px 桌面布局，且 WebView 里 CSS 视口高度会算成 0（100vh=0）：
+ *  ① 按视口宽度缩放并把 html/body 高度写成 px；
+ *  ② 用当前视口高度把页面里用到 100vh 的浮层/容器改写成 px，避免内容区高度塌成 0。
+ *  SPA 页面切换时也会重新执行。 */
 private const val FIT_SCRIPT = """
 (function(){
   try{
@@ -81,6 +89,22 @@ private const val FIT_SCRIPT = """
     } else {
       document.documentElement.style.height = vh + 'px';
       document.body.style.height = vh + 'px';
+    }
+    // WebView 里 100vh 会算成 0：把雨课堂用到 vh 的关键容器/浮层改成 px
+    if (vh > 0) {
+      var css = ''
+        + '.container__wrap{max-height:none !important}'
+        + '.modal-wrap,.messagebox__wrap,.actionsheet__wrap,.modal__wrap,.logout_modal,.joinclass__wrap,.onlesson__wrap .unfold__wrap{height:' + vh + 'px !important}'
+        + '.joinclass__wrap .jionclass__container{height:' + Math.round(vh * 0.6) + 'px !important}'
+        + '.onlesson__wrap .unfold__wrap .list__container{max-height:' + Math.round(vh * 0.75) + 'px !important}'
+        + '.messagebox__wrap .message__container{max-height:' + Math.max(120, vh - 72) + 'px !important}';
+      var st = document.getElementById('__ykt_vh_fix');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = '__ykt_vh_fix';
+        (document.head || document.documentElement).appendChild(st);
+      }
+      if (st.textContent !== css) st.textContent = css;
     }
     window.dispatchEvent(new Event('resize'));
   }catch(e){}
@@ -117,9 +141,24 @@ private const val SCRAPE_SCRIPT = """
 })()
 """
 
+/** 记录页面发出的接口请求，便于排查和后续直接对接接口。 */
+private const val API_HOOK_SCRIPT = """
+(function(){
+  if(window.__yktApiHooked) return; window.__yktApiHooked=1;
+  function note(m,u){try{if(String(u).indexOf('/api/')>=0)console.log('[YKTAPI] '+m+' '+String(u).slice(0,260))}catch(e){}}
+  var f=window.fetch;
+  if(f){window.fetch=function(){try{var a=arguments[0];note('fetch',(a&&a.url)||a)}catch(e){};return f.apply(this,arguments)}}
+  var o=XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open=function(m,u){note(m,u);return o.apply(this,arguments)};
+})()
+"""
+
+/** 当前页面里识别出来的作业条数提示，自动识别时做轻量提示，不弹窗。 */
+private const val AUTO_NOTE_PREFIX = "自动识别"
+
 /**
  * 「作业」页签：内嵌长江雨课堂网页（微信扫码登录），
- * 打开作业/待办列表后点「导入本页」，把页面上的作业和截止时间存到本地。
+ * 打开课程里的作业页面后自动识别带截止时间的作业并存到本地，无需手动导入。
  */
 @Composable
 internal fun HomeworkTab(modifier: Modifier = Modifier) {
@@ -134,10 +173,79 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     var message by remember { mutableStateOf<String?>(null) }
     var pasteOpen by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
+    var autoNote by remember { mutableStateOf<String?>(null) }
+    var lastAutoAt by remember { mutableStateOf(0L) }
+    val api = remember { YuketangApi() }
+    val scope = rememberCoroutineScope()
+    var syncing by remember { mutableStateOf(false) }
+    var syncNote by remember { mutableStateOf<String?>(null) }
 
     fun refreshLoginState() {
         val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
         loggedIn = cookie.contains("sessionid") || cookie.contains("university_id")
+    }
+
+    /** 自动识别当前网页里的作业：只收「像作业 + 有截止时间」的条目。 */
+    fun autoSync(view: WebView, manual: Boolean = false) {
+        val now = System.currentTimeMillis()
+        android.util.Log.i("YUKETANG", "autoSync call manual=$manual url=${view.url}")
+        if (!manual && now - lastAutoAt < 3000) return
+        lastAutoAt = now
+        if (manual) importing = true
+        view.evaluateJavascript(SCRAPE_SCRIPT) { raw ->
+            if (manual) importing = false
+            val parsed = HomeworkParser.parseAuto(parseScraped(raw))
+            android.util.Log.i("YUKETANG", "autoSync manual=$manual raw=${raw?.take(180)} parsed=${parsed.size}")
+            if (parsed.isEmpty()) {
+                if (manual) message = "这一页没有识别到带截止时间的作业，先打开课程里的作业页面再试。"
+                return@evaluateJavascript
+            }
+            val before = items.size
+            val merged = store.merge(items, parsed)
+            items = merged
+            store.save(merged)
+            val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                .format(java.util.Date())
+            autoNote = if (merged.size > before) {
+                "$AUTO_NOTE_PREFIX：新增 ${merged.size - before} 项作业 · $time"
+            } else {
+                "作业已是最新 · $time"
+            }
+        }
+    }
+
+    /** 直接调用雨课堂接口，一次同步「我听的课」里所有课程的作业。 */
+    fun syncAll() {
+        if (syncing) return
+        syncing = true
+        syncNote = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { api.syncAll() } }
+            syncing = false
+            result.onSuccess { incoming ->
+                val merged = store.merge(items, incoming)
+                items = merged
+                store.save(merged)
+                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                    .format(java.util.Date())
+                syncNote = if (incoming.isEmpty()) {
+                    "暂无带截止时间的作业 · $time"
+                } else {
+                    "已同步 ${incoming.size} 项作业 · $time"
+                }
+            }.onFailure { e ->
+                syncNote = when (e) {
+                    is YuketangApi.SessionExpired -> "登录已过期，请打开雨课堂重新登录"
+                    else -> "同步失败：${e.message?.take(30) ?: "网络异常"}"
+                }
+            }
+        }
+    }
+
+    // 打开作业页签时自动同步全部课程（有登录 Cookie 才拉接口）
+    LaunchedEffect(Unit) {
+        val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
+        if (cookie.contains("sessionid") || cookie.contains("university_id")) syncAll()
     }
 
     message?.let { text ->
@@ -199,6 +307,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 TextButton(onClick = {
                     showWeb = false
                     refreshLoginState()
+                    if (loggedIn) syncAll()
                 }) { Text("返回清单") }
                 Text(
                     if (loggedIn) "雨课堂" else "雨课堂 · 请扫码登录",
@@ -218,31 +327,28 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     },
                 ) { Text("浏览器") }
                 TextButton(
-                    onClick = {
-                        val view = web ?: return@TextButton
-                        importing = true
-                        view.evaluateJavascript(SCRAPE_SCRIPT) { raw ->
-                            importing = false
-                            val scraped = parseScraped(raw)
-                            if (scraped.isEmpty()) {
-                                message = "这一页没有识别到作业，先打开作业/待办列表再试。"
-                                return@evaluateJavascript
-                            }
-                            val parsed = HomeworkParser.parse(scraped)
-                            items = store.merge(items, parsed)
-                            store.save(items)
-                            message = "已导入 ${parsed.size} 条作业"
-                            showWeb = false
-                            refreshLoginState()
-                        }
-                    },
+                    onClick = { web?.let { autoSync(it, manual = true) } },
                     enabled = !importing,
-                ) { Text(if (importing) "导入中" else "导入本页") }
+                ) { Text(if (importing) "识别中" else "识别本页") }
             }
             if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (!loggedIn) {
                 Text(
-                    "在下方网页用微信扫码登录，然后打开「作业 / 待办」列表，再点右上角「导入本页」。",
+                    "在下方网页扫码登录一次，回到清单后 App 会自动同步所有课程的作业。",
+                    fontSize = 11.sp,
+                    color = palette.textMuted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            } else {
+                autoNote?.let { note ->
+                    Text(
+                        "✓ $note",
+                        fontSize = 11.sp,
+                        color = palette.accent,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                } ?: Text(
+                    "作业会自动同步全部课程；网页里可用右上角「识别本页」做兜底。",
                     fontSize = 11.sp,
                     color = palette.textMuted,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -296,6 +402,12 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                             override fun onPageFinished(view: WebView, url: String?) {
                                 CookieManager.getInstance().flush()
                                 refreshLoginState()
+                                if (loggedIn) {
+                                    url?.takeIf {
+                                        it.startsWith("https://$YUKETANG_HOST/") && !it.contains("login")
+                                    }?.let(store::saveLastPage)
+                                }
+                                android.util.Log.i("YUKETANG", "webview=${view.width}x${view.height} url=$url")
                                 view.postDelayed({ view.evaluateJavascript(FIT_SCRIPT, null) }, 1200)
                                 view.evaluateJavascript(
                                     "(document.body&&document.body.innerText?document.body.innerText.length:-1).toString()"
@@ -314,6 +426,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
 
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                 refreshLoginState()
+                                view.evaluateJavascript(API_HOOK_SCRIPT, null)
+                                view.evaluateJavascript(FIT_SCRIPT, null)
                             }
 
                             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -344,7 +458,23 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                                 }
                             }
                         }
-                        loadUrl(YUKETANG_HOME)
+                        // 关键：必须等 WebView 在屏幕上量出真实高度后再加载页面。
+                        // 否则 Chromium 会把 CSS 的 100vh 永久算成 0，雨课堂登录后的页面高度全塌成 0。
+                        var loaded = false
+                        fun loadOnce(view: WebView) {
+                            if (!loaded && view.width > 0 && view.height > 0) {
+                                loaded = true
+                                // 有上次停留的作业页就直接回去，省得每次重新找课程
+                                val startUrl = store.lastPage()
+                                    ?.takeIf {
+                                        it.startsWith("https://$YUKETANG_HOST/") && !it.contains("login")
+                                    }
+                                    ?: YUKETANG_HOME
+                                view.loadUrl(startUrl)
+                            }
+                        }
+                        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> loadOnce(this) }
+                        post { loadOnce(this) }
                         web = this
                     }
                 },
@@ -369,11 +499,19 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     color = palette.textPrimary,
                 )
                 Text(
-                    if (items.isEmpty()) "长江雨课堂 · 还没有导入作业" else "长江雨课堂 · ${items.size} 项",
+                    when {
+                        syncing -> "长江雨课堂 · 正在同步全部课程…"
+                        syncNote != null -> "长江雨课堂 · $syncNote"
+                        items.isEmpty() -> "长江雨课堂 · 还没有作业"
+                        else -> "长江雨课堂 · ${items.size} 项"
+                    },
                     fontSize = 12.sp,
                     color = palette.textMuted,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+            }
+            TextButton(onClick = { syncAll() }, enabled = !syncing) {
+                Text(if (syncing) "同步中" else "同步", fontSize = 12.sp, color = palette.accent)
             }
             OutlinedButton(
                 onClick = { showWeb = true },
@@ -439,7 +577,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         Text("还没有作业数据", fontSize = 16.sp, color = palette.textPrimary, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "两种方式：① 点右上角「粘贴导入」，在浏览器里打开雨课堂、复制作业页文字后粘贴进来；② 点「打开雨课堂」在 App 内网页里登录后点「导入本页」。",
+                            "在「打开雨课堂」里扫码登录一次后，App 会自动同步所有课程的作业（带截止时间的才会收录），也可以点「粘贴导入」从浏览器复制作业页文字。",
                             fontSize = 12.sp,
                             lineHeight = 19.sp,
                             color = palette.textMuted,
@@ -573,13 +711,15 @@ private fun parsePastedText(text: String): List<ScrapedHomework> {
 private fun parseScraped(raw: String?): List<ScrapedHomework> {
     if (raw.isNullOrBlank() || raw == "null") return emptyList()
     return runCatching {
-        val trimmed = raw.trim().removeSurrounding("\"")
-            .replace("\\\"", "\"")
-            .replace("\\/", "/")
-            .replace("\\u003c", "<")
-            .replace("\\u003e", ">")
-            .replace("\\n", " ")
-        val array = JSONArray(trimmed)
+        // evaluateJavascript 的返回值是被 JSON 编码过的字符串：先正规解码一层，
+        // 不能手工替换 \"（会把 href 里合法的转义引号也弄坏，导致整段 JSON 解析失败）。
+        val trimmed = raw.trim()
+        val jsonText = if (trimmed.startsWith("\"")) {
+            org.json.JSONTokener(trimmed).nextValue() as? String ?: return emptyList()
+        } else {
+            trimmed
+        }
+        val array = JSONArray(jsonText)
         buildList {
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
