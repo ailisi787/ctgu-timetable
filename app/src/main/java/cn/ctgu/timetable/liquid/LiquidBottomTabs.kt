@@ -65,14 +65,9 @@ fun LiquidBottomTabs(
     isLightTheme: Boolean = !isSystemInDarkTheme(),
     content: @Composable RowScope.() -> Unit
 ) {
-    val accentColor =
-        if (isLightTheme) Color(0xFFCC785C)
-        else Color(0xFFD98A6E)
     val containerColor =
         if (isLightTheme) Color(0xFFFAF9F5).copy(0.55f)
         else Color(0xFF1D1B18).copy(0.55f)
-
-    val tabsBackdrop = rememberLayerBackdrop()
 
     BoxWithConstraints(
         modifier,
@@ -154,9 +149,11 @@ fun LiquidBottomTabs(
                     shape = { CapsuleShape },
                     effects = {
                         vibrancy()
-                        blur(8f.dp.toPx())
-                        lens(24f.dp.toPx(), 24f.dp.toPx())
+                        blur(14f.dp.toPx())
+                        lens(30f.dp.toPx(), 30f.dp.toPx())
                     },
+                    highlight = { Highlight.Default.copy(alpha = 0.35f) },
+                    shadow = { Shadow(alpha = 0.12f) },
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress
                         val scale = lerp(1f, 1f + 16f.dp.toPx() / size.width, progress)
@@ -172,46 +169,6 @@ fun LiquidBottomTabs(
             content = content
         )
 
-        CompositionLocalProvider(
-            LocalLiquidBottomTabScale provides {
-                lerp(1f, 1f, dampedDragAnimation.pressProgress)
-            }
-        ) {
-            Row(
-                Modifier
-                    .clearAndSetSemantics {}
-                    .alpha(0f)
-                    .layerBackdrop(tabsBackdrop)
-                    .graphicsLayer {
-                        translationX = panelOffset
-                    }
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { CapsuleShape },
-                        effects = {
-                            val progress = dampedDragAnimation.pressProgress
-                            vibrancy()
-                            blur(8f.dp.toPx())
-                            lens(
-                                24f.dp.toPx() * progress,
-                                24f.dp.toPx() * progress
-                            )
-                        },
-                        highlight = {
-                            val progress = dampedDragAnimation.pressProgress
-                            Highlight.Default.copy(alpha = progress)
-                        },
-                        onDrawSurface = { drawRect(containerColor) }
-                    )
-                        .height(56f.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 4f.dp)
-                    .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content
-            )
-        }
-
         Box(
             Modifier
                 .padding(horizontal = 4f.dp)
@@ -222,47 +179,37 @@ fun LiquidBottomTabs(
                 }
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
+                    backdrop = backdrop,
                     shape = { CapsuleShape },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
                         lens(
-                            10f.dp.toPx() * progress,
-                            14f.dp.toPx() * progress,
+                            16f.dp.toPx() * (0.25f + 0.75f * progress),
+                            20f.dp.toPx() * (0.25f + 0.75f * progress),
                             chromaticAberration = true
                         )
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
-                        Highlight.Default.copy(alpha = progress)
+                        Highlight.Default.copy(alpha = 0.35f + 0.65f * progress)
                     },
-                    shadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Shadow(alpha = progress)
-                    },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = 8f.dp * progress,
-                            alpha = progress
-                        )
-                    },
+                    shadow = { Shadow(alpha = 0.14f) },
+                    innerShadow = { InnerShadow(radius = 6f.dp, alpha = 0.10f) },
                     layerBlock = {
-                        scaleX = dampedDragAnimation.scaleX
-                        scaleY = dampedDragAnimation.scaleY
-                        val velocity = dampedDragAnimation.velocity / 10f
-                        scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                        scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                        // 不要在长按时缩放液滴：缩放会把采样到的图标一起放大，
+                        // 和底栏原来的图标叠在一起就出现重影。
+                        scaleX = 1f
+                        scaleY = 1f
                     },
                     onDrawSurface = {
-                        // 提高液滴底色不透明度，避免放大时和底层图标叠出重影
+                        // 液滴画在图标上方：半透明玻璃罩住当前图标，只有一份图标，不会再出重影
                         drawRect(
-                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = 0.72f)
-                            else Color(0xFF1D1B18).copy(alpha = 0.72f)
+                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = 0.42f)
+                            else Color(0xFF1D1B18).copy(alpha = 0.48f)
                         )
                         drawRect(
-                            if (isLightTheme) Color.Black.copy(0.04f)
-                            else Color.White.copy(0.05f)
+                            if (isLightTheme) Color.Black.copy(0.02f)
+                            else Color.White.copy(0.03f)
                         )
                     }
                 )

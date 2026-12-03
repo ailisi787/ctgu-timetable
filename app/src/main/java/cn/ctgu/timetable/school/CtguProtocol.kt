@@ -39,6 +39,9 @@ object CtguProtocol {
         return minutesToTime(PERIOD_START[index])
     }
 
+    /** 这个时刻正好是第几节的开始时间（不是则返回 null）。 */
+    fun sectionFor(start: LocalTime): Int? = (1..12).firstOrNull { periodStart(it) == start }
+
     /** 点击课表空白处时，把这个时刻归到最近的一节课（落在课间则用下一节）。 */
     fun periodFor(time: LocalTime): Pair<LocalTime, LocalTime> {
         for (section in 1..12) {

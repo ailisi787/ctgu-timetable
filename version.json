@@ -1,11 +1,11 @@
 {
-  "versionCode": 16,
-  "versionName": "1.1.6",
+  "versionCode": 17,
+  "versionName": "1.1.7",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 课表空白格点击即可新建自定义安排，支持删除与课前 15 分钟本地提醒\n2. 自定义事件不再要求填写教师\n3. 成绩/考试/空教室 401 时自动预热对应模块页并重试，修复成绩刷不出来\n4. 登录保持与前台自动预热继续保留",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.6/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.6/ctgu-timetable-latest.apk",
+  "changelog": "1. 课表按 12 节课画出小方格，点格子先确认位置并高亮\n2. 新建/编辑安排页面重新排版，分组更清晰、删除更明确\n3. 底部液态导航长按不再缩放图标，去掉重影，玻璃模糊与折射增强\n4. 保留课前 15 分钟提醒与成绩模块预热修复",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.7/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.7/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

@@ -44,7 +44,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1345,6 +1348,7 @@ private fun WeekTimeline(
     modifier: Modifier,
 ) {
     val palette = LocalAppPalette.current
+    var pendingSlot by remember { mutableStateOf<Triple<LocalDate, LocalTime, LocalTime>?>(null) }
     val first = preview.semester.start
         .with(TemporalAdjusters.previousOrSame(preview.semester.weekStart))
         .plusWeeks((preview.week - 1).toLong())
@@ -1361,6 +1365,41 @@ private fun WeekTimeline(
 
     CompositionLocalProvider(LocalDensity provides gridDensity) {
         Column(modifier.fillMaxWidth().background(palette.bgPage)) {
+            // 点击空白格后先确认位置：显示日期、第几节、时间与周次
+            pendingSlot?.let { (date, start, end) ->
+                val week = preview.semester.weekAt(date)
+                val dayText = "一二三四五六日"[date.dayOfWeek.value - 1]
+                val section = CtguProtocol.sectionFor(start)
+                AlertDialog(
+                    onDismissRequest = { pendingSlot = null },
+                    containerColor = palette.bgSurface,
+                    title = { Text("在这里添加安排？", fontFamily = FontFamily.Serif) },
+                    text = {
+                        Text(
+                            buildString {
+                                append("${date.monthValue}月${date.dayOfMonth}日 · 周$dayText\n")
+                                if (section != null) append("第 $section 节 · ")
+                                append("$start — $end")
+                                if (week != null) append("\n第 $week 周")
+                            },
+                            fontSize = 14.sp,
+                            lineHeight = 22.sp,
+                            color = palette.textPrimary,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingSlot = null
+                            onAddAt(date, start, end)
+                        }) { Text("添加安排", color = palette.accent, fontWeight = FontWeight.SemiBold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingSlot = null }) {
+                            Text("取消", color = palette.textSecondary)
+                        }
+                    },
+                )
+            }
             // Day-of-week header bar
             Row(
                 Modifier
@@ -1468,6 +1507,34 @@ private fun WeekTimeline(
                             val isToday = date == today
                             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
                                 Canvas(Modifier.fillMaxWidth().offset(y = origin).height(totalHeight)) {
+                                    // 按每一节课的大小画出 12 个可见的小方格，直接往格子里点就能添加
+                                    val cellFill = palette.bgSurface.copy(alpha = if (palette.isDark) 0.32f else 0.52f)
+                                    val cellStroke = palette.gridLine.copy(alpha = 0.55f)
+                                    val gap = 1.4.dp.toPx()
+                                    val inset = 1.5.dp.toPx()
+                                    val radius = CornerRadius(5.dp.toPx())
+                                    repeat(12) { index ->
+                                        val section = index + 1
+                                        val top = size.height * timelineFraction(
+                                            CtguProtocol.periodStart(section).toSecondOfDay() / 60 - 480)
+                                        val bottom = size.height * timelineFraction(
+                                            CtguProtocol.periodEnd(section).toSecondOfDay() / 60 - 480)
+                                        val cellTop = top + gap
+                                        val cellHeight = (bottom - top - gap * 2).coerceAtLeast(4f)
+                                        drawRoundRect(
+                                            color = cellFill,
+                                            topLeft = Offset(inset, cellTop),
+                                            size = Size(size.width - inset * 2, cellHeight),
+                                            cornerRadius = radius,
+                                        )
+                                        drawRoundRect(
+                                            color = cellStroke,
+                                            topLeft = Offset(inset, cellTop),
+                                            size = Size(size.width - inset * 2, cellHeight),
+                                            cornerRadius = radius,
+                                            style = Stroke(width = 1f),
+                                        )
+                                    }
                                     repeat(15) { hour ->
                                         if (hour != 5) {
                                             val y = size.height * timelineFraction(hour * 60)
@@ -1492,10 +1559,30 @@ private fun WeekTimeline(
                                                 val minutes = minutesForTimelineFraction(fraction)
                                                 val time = LocalTime.of(8, 0).plusMinutes(minutes.toLong())
                                                 val (start, end) = CtguProtocol.periodFor(time)
-                                                onAddAt(date, start, end)
+                                                pendingSlot = Triple(date, start, end)
                                             }
                                         }
                                 )
+
+                                // 待确认的格子高亮，明确告诉用户点到的是哪一节
+                                pendingSlot?.takeIf { it.first == date }?.let { (_, start, end) ->
+                                    val startFraction = timelineFraction(start.toSecondOfDay() / 60 - 480)
+                                    val endFraction = timelineFraction(end.toSecondOfDay() / 60 - 480)
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .offset(y = origin + totalHeight * startFraction)
+                                            .height((totalHeight * (endFraction - startFraction)).coerceAtLeast(24.dp))
+                                            .padding(horizontal = 1.5.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(palette.accent.copy(alpha = 0.14f))
+                                            .border(
+                                                1.dp,
+                                                palette.accent.copy(alpha = 0.55f),
+                                                RoundedCornerShape(7.dp),
+                                            ),
+                                    )
+                                }
 
                                 layoutDayCourses(preview.courses.filter { it.date == date }).forEach { placed ->
                                     val course = placed.course
