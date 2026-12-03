@@ -1,5 +1,6 @@
 package cn.ctgu.timetable
 
+import cn.ctgu.timetable.school.CtguProtocol
 import cn.ctgu.timetable.school.SchoolCourse
 import java.time.LocalDate
 import java.time.LocalTime
@@ -7,17 +8,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TimelineScaleTest {
-    @Test fun endpointsAndLunchCompression() {
+    @Test fun endpointsAndUniformPeriodCells() {
         assertEquals(0f, timelineFraction(0), 0.00001f)
         assertEquals(1f, timelineFraction(840), 0.00001f)
-        val hour = timelineFraction(60)
-        assertEquals(hour * 1.3f, timelineFraction(360) - timelineFraction(240), 0.00001f)
-        assertEquals(hour, timelineFraction(420) - timelineFraction(360), 0.00001f)
+        val heights = (1..CtguProtocol.PERIOD_COUNT).map { section ->
+            val start = CtguProtocol.periodStart(section).toSecondOfDay() / 60 - 480
+            val end = CtguProtocol.periodEnd(section).toSecondOfDay() / 60 - 480
+            timelineFraction(end) - timelineFraction(start)
+        }
+        // 每一节课在视觉上一样高
+        heights.forEach { assertEquals(heights[0], it, 0.00001f) }
+        assertTrue(heights[0] > 0.03f)
     }
-    @Test fun everyMinuteRemainsVisibleAndOrderedIncludingLunchCrossingCourses() {
+
+    @Test fun everyMinuteRemainsVisibleAndOrdered() {
         for (minute in 0 until 840) assertTrue(timelineFraction(minute + 1) > timelineFraction(minute))
-        assertEquals((timelineFraction(240) + timelineFraction(360)) / 2, timelineFraction(300), 0.00001f)
     }
+
+    @Test fun inverseMappingRoundTrips() {
+        for (minute in 0..840 step 5) {
+            val roundTrip = minutesForTimelineFraction(timelineFraction(minute))
+            assertTrue("minute=$minute roundTrip=$roundTrip", kotlin.math.abs(roundTrip - minute) <= 2)
+        }
+    }
+
     @Test fun nonOverlappingCoursesStayFullWidthAndOverlappingCoursesSplitSideBySide() {
         val date = LocalDate.parse("2026-10-15")
         val morning = SchoolCourse("c1", "高等数学", date, LocalTime.of(8, 0), LocalTime.of(9, 40), listOf("张"), emptyList())

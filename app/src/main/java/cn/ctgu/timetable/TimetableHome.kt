@@ -1507,38 +1507,33 @@ private fun WeekTimeline(
                             val isToday = date == today
                             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
                                 Canvas(Modifier.fillMaxWidth().offset(y = origin).height(totalHeight)) {
-                                    // 按每一节课的大小画出 12 个可见的小方格，直接往格子里点就能添加
-                                    val cellFill = palette.bgSurface.copy(alpha = if (palette.isDark) 0.32f else 0.52f)
-                                    val cellStroke = palette.gridLine.copy(alpha = 0.55f)
-                                    val gap = 1.4.dp.toPx()
-                                    val inset = 1.5.dp.toPx()
-                                    val radius = CornerRadius(5.dp.toPx())
+                                    // 像纸质课表一样：隔节淡淡铺一层底色 + 节次分隔线，
+                                    // 不用白卡片和大圆角，避免塑料感。
+                                    val wash = palette.textPrimary.copy(alpha = if (palette.isDark) 0.05f else 0.032f)
+                                    val rule = palette.gridLine.copy(alpha = 0.7f)
                                     repeat(12) { index ->
                                         val section = index + 1
                                         val top = size.height * timelineFraction(
                                             CtguProtocol.periodStart(section).toSecondOfDay() / 60 - 480)
                                         val bottom = size.height * timelineFraction(
                                             CtguProtocol.periodEnd(section).toSecondOfDay() / 60 - 480)
-                                        val cellTop = top + gap
-                                        val cellHeight = (bottom - top - gap * 2).coerceAtLeast(4f)
-                                        drawRoundRect(
-                                            color = cellFill,
-                                            topLeft = Offset(inset, cellTop),
-                                            size = Size(size.width - inset * 2, cellHeight),
-                                            cornerRadius = radius,
-                                        )
-                                        drawRoundRect(
-                                            color = cellStroke,
-                                            topLeft = Offset(inset, cellTop),
-                                            size = Size(size.width - inset * 2, cellHeight),
-                                            cornerRadius = radius,
-                                            style = Stroke(width = 1f),
-                                        )
+                                        if (section % 2 == 0) {
+                                            drawRect(wash, topLeft = Offset(0f, top), size = Size(size.width, bottom - top))
+                                        }
+                                        drawLine(rule, Offset(0f, top), Offset(size.width, top), strokeWidth = 1f)
                                     }
+                                    val lastEnd = size.height * timelineFraction(
+                                        CtguProtocol.periodEnd(12).toSecondOfDay() / 60 - 480)
+                                    drawLine(rule, Offset(0f, lastEnd), Offset(size.width, lastEnd), strokeWidth = 1f)
                                     repeat(15) { hour ->
                                         if (hour != 5) {
                                             val y = size.height * timelineFraction(hour * 60)
-                                            drawLine(palette.gridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                                            drawLine(
+                                                palette.gridLine.copy(alpha = 0.22f),
+                                                Offset(0f, y),
+                                                Offset(size.width, y),
+                                                strokeWidth = 1f,
+                                            )
                                         }
                                     }
                                     drawLine(palette.gridLine, Offset.Zero, Offset(0f, size.height), strokeWidth = 1f)
