@@ -223,7 +223,9 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             val result = withContext(Dispatchers.IO) { runCatching { api.syncAll() } }
             syncing = false
             result.onSuccess { incoming ->
-                val merged = store.merge(items, incoming)
+                // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里
+                val kept = items.filter { !it.id.startsWith("ykt|") }
+                val merged = store.merge(kept, incoming)
                 items = merged
                 store.save(merged)
                 val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)

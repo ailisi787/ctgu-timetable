@@ -68,6 +68,8 @@ internal class YuketangApi {
             val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             // type=5 是作业卷；0/7 是课程视频节点、导论等，不算作业
             if (obj.long("type") != 5L) return@mapNotNull null
+            // 雨课堂「未完成」只统计 30 天内到期的作业，与网页口径保持一致
+            if (obj.boolean("within_30_days") != true) return@mapNotNull null
             val title = obj.string("name")?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val deadline = obj.long("score_deadline_ts") ?: return@mapNotNull null
             if (obj.boolean("is_expired") == true) return@mapNotNull null
