@@ -1,11 +1,11 @@
 {
-  "versionCode": 17,
-  "versionName": "1.1.7",
+  "versionCode": 18,
+  "versionName": "1.1.8",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 课表按 12 节课画出小方格，点格子先确认位置并高亮\n2. 新建/编辑安排页面重新排版，分组更清晰、删除更明确\n3. 底部液态导航长按不再缩放图标，去掉重影，玻璃模糊与折射增强\n4. 保留课前 15 分钟提醒与成绩模块预热修复",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.7/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.7/ctgu-timetable-latest.apk",
+  "changelog": "1. 自定义安排长按可拖动调整：拖块体换日期/时间，拖底部手柄改结束时间\n2. 修复登录状态误判：安全校验失败自动预热重试两次，不再直接退出登录\n3. 换用 Lucide 开源日历时钟图标（陶土色 + 米白线条）",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.8/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.8/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

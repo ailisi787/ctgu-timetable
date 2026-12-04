@@ -64,6 +64,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Density
@@ -89,7 +90,9 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -311,6 +314,17 @@ private fun SignedInWorkspace(
                                                 onGoToWeek = goToWeek,
                                                 onAddCourse = { editCourse = null; initialCourse = null; editing = true },
                                                 onOpenSettings = { settings = true },
+                                                onAdjust = { course, date, start, end ->
+                                                    val sem = state.stored?.download?.semester
+                                                    if (sem != null && !state.busy && state.viewingCurrent) {
+                                                        model.editCourses(
+                                                            sem,
+                                                            listOf(course.copy(date = date, start = start, end = end)),
+                                                            course,
+                                                            false,
+                                                        ) { }
+                                                    }
+                                                },
                                                 onAddAt = { date, start, end ->
                                                     if (!state.busy && state.viewingCurrent) {
                                                         initialCourse = SchoolCourse(
@@ -728,6 +742,7 @@ private fun TimetableTabContent(
     onGoToWeek: (Int) -> Unit,
     onAddCourse: () -> Unit,
     onAddAt: (LocalDate, LocalTime, LocalTime) -> Unit,
+    onAdjust: (SchoolCourse, LocalDate, LocalTime, LocalTime) -> Unit,
     onOpenSettings: () -> Unit,
     onCourseClick: (SchoolCourse) -> Unit,
     onCourseLongClick: (SchoolCourse) -> Unit,
@@ -829,6 +844,7 @@ private fun TimetableTabContent(
                         onCourse = onCourseClick,
                         onEdit = onCourseLongClick,
                         onAddAt = onAddAt,
+                        onAdjust = onAdjust,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1338,6 +1354,26 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
     }
 }
 
+private enum class AdjustMode { Move, Resize }
+
+private data class AdjustState(
+    val course: SchoolCourse,
+    val date: LocalDate,
+    val start: LocalTime,
+    val end: LocalTime,
+    val mode: AdjustMode = AdjustMode.Move,
+)
+
+private fun sameManualCourse(a: SchoolCourse, b: SchoolCourse): Boolean =
+    a.localId != null && a.localId == b.localId
+
+private fun snapTime(minutes: Int): LocalTime {
+    val snapped = ((minutes + 2) / 5) * 5
+    val hour = (snapped / 60).coerceIn(8, 22)
+    val minute = if (hour >= 22) 0 else snapped % 60
+    return LocalTime.of(hour, minute)
+}
+
 @Composable
 private fun WeekTimeline(
     preview: WeekPreview,
@@ -1345,10 +1381,13 @@ private fun WeekTimeline(
     onCourse: (SchoolCourse) -> Unit,
     onEdit: (SchoolCourse) -> Unit,
     onAddAt: (LocalDate, LocalTime, LocalTime) -> Unit,
+    onAdjust: (SchoolCourse, LocalDate, LocalTime, LocalTime) -> Unit,
     modifier: Modifier,
 ) {
     val palette = LocalAppPalette.current
     var pendingSlot by remember { mutableStateOf<Triple<LocalDate, LocalTime, LocalTime>?>(null) }
+    var adjusting by remember { mutableStateOf<AdjustState?>(null) }
+    var dragAccum by remember { mutableStateOf(Offset.Zero) }
     val first = preview.semester.start
         .with(TemporalAdjusters.previousOrSame(preview.semester.weekStart))
         .plusWeeks((preview.week - 1).toLong())
@@ -1465,13 +1504,156 @@ private fun WeekTimeline(
                 }
                 val isWideCols = maxWidth >= 600.dp
                 val dayColWidth = ((maxWidth - 44.dp) / 7f).coerceAtLeast(1.dp)
+                val labelHeight = with(LocalDensity.current) { 18.sp.toDp() }
+                val topPad = 4.dp
+                val bottomPad = 8.dp
+                val totalHeight = (gridCanvasHeight - labelHeight - topPad - bottomPad).coerceAtLeast(120.dp)
+                val origin = topPad + labelHeight / 2
+
+                // 调整模式：顶部一条小工具条
+                adjusting?.let { a ->
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).zIndex(3f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.bgSurface,
+                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.5f)),
+                        shadowElevation = 6.dp,
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.padding(end = 6.dp)) {
+                                Text(
+                                    "拖动调整「${a.course.name.take(8)}」",
+                                    fontSize = 11.5.sp,
+                                    color = palette.textSecondary,
+                                )
+                                Text(
+                                    "周${"一二三四五六日"[a.date.dayOfWeek.value - 1]} ${a.start}—${a.end}",
+                                    fontSize = 10.sp,
+                                    color = palette.accent,
+                                )
+                            }
+                            TextButton(onClick = { adjusting = null }) {
+                                Text("取消", fontSize = 12.sp, color = palette.textMuted)
+                            }
+                            TextButton(onClick = { val c = a.course; adjusting = null; onEdit(c) }) {
+                                Text("编辑", fontSize = 12.sp, color = palette.textSecondary)
+                            }
+                            TextButton(onClick = {
+                                val c = a.course
+                                val d = a.date
+                                val s = a.start
+                                val e = a.end
+                                adjusting = null
+                                onAdjust(c, d, s, e)
+                            }) {
+                                Text("完成", fontSize = 12.sp, color = palette.accent, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                // 调整模式：浮在课表上的预览块，拖动它移动日期/时间，拖底部拉长时长
+                adjusting?.let { a ->
+                    val dayIndex = ChronoUnit.DAYS.between(first, a.date).toInt().coerceIn(0, 6)
+                    val startFraction = timelineFraction(a.start.toSecondOfDay() / 60 - 480)
+                    val endFraction = timelineFraction(a.end.toSecondOfDay() / 60 - 480)
+                    val overlayTop = origin + totalHeight * startFraction
+                    val overlayHeight = (totalHeight * (endFraction - startFraction)).coerceAtLeast(24.dp)
+                    Box(
+                        Modifier
+                            .zIndex(2f)
+                            .offset(x = 40.dp + dayColWidth * dayIndex, y = overlayTop)
+                            .width(dayColWidth)
+                            .height(overlayHeight)
+                            .padding(1.5.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(palette.accent.copy(alpha = 0.18f))
+                            .border(1.5.dp, palette.accent, RoundedCornerShape(7.dp))
+                            .pointerInput(a.course) {
+                                val totalPx = totalHeight.toPx()
+                                val dayPx = dayColWidth.toPx()
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        dragAccum = Offset.Zero
+                                        val inGrip = offset.y >= size.height - 18.dp.toPx()
+                                        adjusting = adjusting?.copy(
+                                            mode = if (inGrip) AdjustMode.Resize else AdjustMode.Move
+                                        )
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragAccum += amount
+                                        val cur = adjusting ?: return@detectDragGestures
+                                        val dayDelta = (dragAccum.x / dayPx).roundToInt()
+                                        val newDate = cur.course.date.plusDays(dayDelta.toLong())
+                                            .coerceIn(first, first.plusDays(6))
+                                        val originalStartFraction = timelineFraction(
+                                            cur.course.start.toSecondOfDay() / 60 - 480
+                                        )
+                                        val originalEndFraction = timelineFraction(
+                                            cur.course.end.toSecondOfDay() / 60 - 480
+                                        )
+                                        if (cur.mode == AdjustMode.Move) {
+                                            val fraction = (originalStartFraction + dragAccum.y / totalPx)
+                                                .coerceIn(0f, 1f)
+                                            val duration = ChronoUnit.MINUTES.between(cur.course.start, cur.course.end)
+                                            val latestStart = LocalTime.of(22, 0).minusMinutes(duration)
+                                            var newStart = snapTime(480 + minutesForTimelineFraction(fraction))
+                                            if (latestStart >= LocalTime.of(8, 0) && newStart > latestStart) {
+                                                newStart = latestStart
+                                            }
+                                            val newEnd = newStart.plusMinutes(duration)
+                                            adjusting = cur.copy(date = newDate, start = newStart, end = newEnd)
+                                        } else {
+                                            val fraction = (originalEndFraction + dragAccum.y / totalPx)
+                                                .coerceIn(0f, 1f)
+                                            val candidate = snapTime(480 + minutesForTimelineFraction(fraction))
+                                                .coerceAtMost(LocalTime.of(22, 0))
+                                            val newEnd = if (candidate >= cur.start.plusMinutes(40)) candidate else cur.end
+                                            adjusting = cur.copy(date = newDate, end = newEnd)
+                                        }
+                                    },
+                                )
+                            },
+                    ) {
+                        Column(
+                            Modifier.fillMaxSize().padding(start = 3.dp, end = 3.dp, top = 2.dp, bottom = 7.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                a.course.name,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                // 格子比较窄，只显示开始时间；完整的起止时间在顶部工具条里
+                                a.start.toString(),
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
+                                color = palette.accent,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 2.dp)
+                                .width(22.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(palette.accent.copy(alpha = 0.7f)),
+                        )
+                    }
+                }
 
                 Box(scrollModifier) {
-                    val labelHeight = with(LocalDensity.current) { 18.sp.toDp() }
-                    val topPad = 4.dp
-                    val bottomPad = 8.dp
-                    val totalHeight = (gridCanvasHeight - labelHeight - topPad - bottomPad).coerceAtLeast(120.dp)
-                    val origin = topPad + labelHeight / 2
 
                     Row(
                         Modifier
@@ -1545,6 +1727,7 @@ private fun WeekTimeline(
                                         .matchParentSize()
                                         .pointerInput(date) {
                                             detectTapGestures { offset ->
+                                                if (adjusting != null) return@detectTapGestures
                                                 val originPx = origin.toPx()
                                                 val totalPx = totalHeight.toPx()
                                                 if (totalPx <= 0f || offset.y < originPx) {
@@ -1579,7 +1762,13 @@ private fun WeekTimeline(
                                     )
                                 }
 
-                                layoutDayCourses(preview.courses.filter { it.date == date }).forEach { placed ->
+                                val adjustedCourse = adjusting?.course
+                                layoutDayCourses(
+                                    preview.courses.filter {
+                                        it.date == date &&
+                                            !(adjustedCourse != null && sameManualCourse(adjustedCourse, it))
+                                    }
+                                ).forEach { placed ->
                                     val course = placed.course
                                     val startFrac = timelineFraction(course.start.toSecondOfDay() / 60 - 480)
                                     val endFrac = timelineFraction(course.end.toSecondOfDay() / 60 - 480)
@@ -1610,8 +1799,17 @@ private fun WeekTimeline(
                                             .border(0.75.dp, token.border, RoundedCornerShape(if (isSplit) 5.dp else 7.dp))
                                             .combinedClickable(
                                                 onClick = { onCourse(course) },
-                                                onLongClickLabel = "编辑这次上课",
-                                                onLongClick = { onEdit(course) },
+                                                onLongClickLabel = if (course.manual) "拖动调整" else "编辑这次上课",
+                                                onLongClick = {
+                                                    if (course.manual) {
+                                                        dragAccum = Offset.Zero
+                                                        adjusting = AdjustState(
+                                                            course, course.date, course.start, course.end
+                                                        )
+                                                    } else {
+                                                        onEdit(course)
+                                                    }
+                                                },
                                             )
                                             .padding(
                                                 horizontal = if (isSplit) 2.dp else if (isWideCols) 5.dp else 3.dp,

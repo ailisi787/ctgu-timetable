@@ -469,22 +469,34 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         return message.contains("安全校验") || message.contains("401") || message.contains("403")
     }
 
-    /** 第一次遇到安全校验失败时：重挂对应模块的隐藏网页预热，等 Cookie 刷新后自动重试一次。 */
+    /** 遇到安全校验失败时：重挂对应模块的隐藏网页预热，最多重试两次。 */
     private fun <T> retryAfterWarmup(ticket: Long, warmupUrl: String, block: (CtguSession) -> T): T {
         val active = requireSession(ticket)
         return try {
             block(active)
         } catch (e: Exception) {
             if (!isSecurityFailure(e)) throw e
+            // 第一次：预热后重试
             publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = warmupUrl) }
             Thread.sleep(4_000)
             epoch.check(ticket)
             try {
+                return block(requireSession(ticket))
+            } catch (retry: Exception) {
+                if (!isSecurityFailure(retry)) throw retry
+            }
+            // 第二次：WAF 有时要两次刷新才放行，再试一次
+            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = warmupUrl) }
+            Thread.sleep(4_500)
+            epoch.check(ticket)
+            try {
                 block(requireSession(ticket))
             } catch (retry: Exception) {
-                // 预热后仍然 401/403：会话基本已经失效，明确退出让用户重新登录，
-                // 而不是停在一个永远重试失败的「安全校验」错误上。
-                if (isSecurityFailure(retry)) throw SchoolSessionExpired()
+                // 仍然失败也不要清登录态：保留会话让用户稍后重试，
+                // 只有真正返回登录页（SchoolSessionExpired）才退出。
+                if (isSecurityFailure(retry)) {
+                    throw SchoolFailure("教务安全校验暂时未通过，请稍后重试。登录状态已保留。")
+                }
                 throw retry
             }
         }

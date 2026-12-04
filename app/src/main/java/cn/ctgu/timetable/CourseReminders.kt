@@ -61,7 +61,7 @@ internal object CourseReminders {
             if (course.notes.isNotBlank()) append(" · ").append(course.notes.take(40))
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_app_logo)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${course.name} 即将开始")
             .setContentText(detail)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
