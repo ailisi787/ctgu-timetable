@@ -6,15 +6,20 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 data class AppPalette(
@@ -53,13 +58,13 @@ private val LightPalette = AppPalette(
     isDark = false,
     // 纸张与墨色：暖白纸面 + 近黑墨色 + 陶土色强调
     bgPage = Color(0xFFFAF9F5),
-    bgSurface = Color(0xFFFFFFFF),
+    bgSurface = Color(0xFFFDFCF8),
     bgElevated = Color(0xFFF4F1EA),
-    borderSubtle = Color(0xFFE7E2D8),
-    gridLine = Color(0xFFEDEAE2),
+    borderSubtle = Color(0xFFE4DED2),
+    gridLine = Color(0xFFECE8DF),
     textPrimary = Color(0xFF141413),
     textSecondary = Color(0xFF4B4842),
-    textMuted = Color(0xFF8C867B),
+    textMuted = Color(0xFF6F6A60),
     accent = Color(0xFFCC785C),
     accentSoft = Color(0xFFF6EAE3),
     todayBg = Color(0xFFCC785C),
@@ -123,6 +128,37 @@ private val DarkCourseColors = listOf(
 )
 
 val LocalAppPalette = staticCompositionLocalOf { LightPalette }
+
+/** 编辑部风格的小标签：字距拉开、墨色偏淡，放在大标题上方。 */
+@Composable
+internal fun EditorialEyebrow(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        letterSpacing = 1.2.sp,
+        fontWeight = FontWeight.Medium,
+        color = LocalAppPalette.current.textMuted,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** 参考「Paper, ink & clay」的大号衬线标题。 */
+@Composable
+internal fun EditorialTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier,
+        fontFamily = FontFamily.Serif,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.4).sp,
+        fontWeight = FontWeight.Normal,
+        color = LocalAppPalette.current.textPrimary,
+    )
+}
 
 fun courseColorFor(courseName: String, isDark: Boolean): CourseColorToken {
     var hash = 0

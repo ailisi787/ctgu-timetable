@@ -1,11 +1,11 @@
 {
-  "versionCode": 19,
-  "versionName": "1.1.9",
+  "versionCode": 20,
+  "versionName": "1.2.0",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 课前提醒开关更醒目，整行可点\n2. 提醒时间可选 5/10/15/30/60 分钟前，并随安排保存\n3. 调整模式顶部显示完整起止时间\n4. 保留拖动调整、登录误判修复与 Lucide 新图标",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.9/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.1.9/ctgu-timetable-latest.apk",
+  "changelog": "1. UI 按 Paper, ink & clay 编辑部风格统一：大号衬线标题、字距小标签、细分隔线\n2. 色值对齐参考稿：纸 #FAF9F5、墨 #141413、陶土 #CC785C\n3. 卡片底色改为纸白，边框与网格线调暖\n4. 保留拖动调整、可选提醒时间与登录续期修复",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.0/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.0/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

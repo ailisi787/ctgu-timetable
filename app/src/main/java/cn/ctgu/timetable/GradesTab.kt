@@ -86,13 +86,8 @@ internal fun GradesTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    "成绩查询",
-                    fontSize = 24.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary,
-                )
+                EditorialEyebrow("GRADES · 三峡大学教务")
+                EditorialTitle("成绩查询")
                 Text(
                     "直连三峡大学教务 · 点击课程查看分项",
                     fontSize = 11.sp,

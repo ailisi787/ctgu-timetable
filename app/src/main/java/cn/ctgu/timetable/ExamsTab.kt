@@ -64,7 +64,8 @@ internal fun ExamsTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("考试安排", fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif, color = palette.textPrimary)
+                EditorialEyebrow("EXAMS · 本学期")
+                EditorialTitle("考试安排")
                 Text(
                     semesterLabel.ifBlank { "当前学期考场与时间安排" },
                     fontSize = 11.sp,

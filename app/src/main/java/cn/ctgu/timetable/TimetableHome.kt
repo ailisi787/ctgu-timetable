@@ -765,18 +765,24 @@ private fun TimetableTabContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    preview?.let { "第 ${it.week} 周 ▾" } ?: "三大课表",
+                Column(
                     Modifier
                         .clip(RoundedCornerShape(9.dp))
                         .clickable(enabled = preview != null, onClick = onChooseWeek)
-                        .padding(vertical = 4.dp, horizontal = 4.dp),
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Serif,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                )
+                        .padding(vertical = 2.dp, horizontal = 4.dp),
+                ) {
+                    EditorialEyebrow(semester?.label ?: "TIMETABLE")
+                    Text(
+                        preview?.let { "第 ${it.week} 周 ▾" } ?: "三大课表",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 26.sp,
+                        lineHeight = 30.sp,
+                        letterSpacing = (-0.4).sp,
+                        fontWeight = FontWeight.Normal,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (state.viewingCurrent) HeaderButton("＋", enabled = semester != null && !state.busy, onClick = onAddCourse)
                 if (state.viewingCurrent) HeaderButton("同步", enabled = !state.busy && !state.storageProblem) {
@@ -896,7 +902,8 @@ private fun SettingsPage(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             FilledTonalButton(onClick = onBack) { Text("‹ 返回课表") }
-            Text("设置", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            EditorialEyebrow("SETTINGS · 三大课表")
+            EditorialTitle("设置")
 
             Surface(
                 shape = RoundedCornerShape(14.dp),

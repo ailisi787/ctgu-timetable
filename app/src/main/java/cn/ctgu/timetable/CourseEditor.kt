@@ -398,11 +398,19 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
 
 @Composable
 private fun SectionLabel(text: String, palette: AppPalette) {
-    Text(
-        text,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = palette.textSecondary,
-        modifier = Modifier.padding(top = 6.dp),
-    )
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Text(
+            text,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 1.2.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textMuted,
+        )
+        HorizontalDivider(
+            Modifier.padding(top = 5.dp),
+            thickness = 0.5.dp,
+            color = palette.borderSubtle,
+        )
+    }
 }

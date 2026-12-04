@@ -102,13 +102,8 @@ internal fun FreeRoomsTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    "空教室",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Serif,
-                    color = palette.textPrimary,
-                )
+                EditorialEyebrow("FREE ROOMS · 教室占用")
+                EditorialTitle("空教室")
                 Text(
                     if (viewingRooms) "橙格为已占用 · 灰格为空闲" else "选择校区与教学楼，查看当天教室占用",
                     fontSize = 12.sp,

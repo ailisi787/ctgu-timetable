@@ -538,13 +538,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    "作业",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Serif,
-                    color = palette.textPrimary,
-                )
+                EditorialEyebrow("YUKETANG · 长江雨课堂")
+                EditorialTitle("作业")
                 Text(
                     when {
                         syncing -> "长江雨课堂 · 正在同步全部课程…"
