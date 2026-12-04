@@ -701,18 +701,34 @@ private fun SignedInWorkspace(
         detail?.let { course ->
             AlertDialog(
                 onDismissRequest = { detail = null },
-                title = { Text(course.name) },
+                containerColor = palette.bgSurface,
+                shape = RoundedCornerShape(20.dp),
+                title = {
+                    Text(
+                        course.name,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 24.sp,
+                        lineHeight = 28.sp,
+                        letterSpacing = (-0.3).sp,
+                        fontWeight = FontWeight.Normal,
+                        color = palette.textPrimary,
+                    )
+                },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("${course.date}  周${"一二三四五六日"[course.date.dayOfWeek.value - 1]}")
-                        Text("时间  ${course.start}—${course.end}")
-                        Text("教师  ${course.teachers.joinToString("、")}")
-                        Text("地点  ${course.rooms.joinToString("、").ifBlank { "待定" }}")
-                        Text("备注  ${course.notes.ifBlank { "暂无" }}")
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        DetailRow("日期", "${course.date}  周${"一二三四五六日"[course.date.dayOfWeek.value - 1]}")
+                        DetailRow("时间", "${course.start}—${course.end}")
+                        DetailRow("教师", course.teachers.joinToString("、").ifBlank { "—" })
+                        DetailRow("地点", course.rooms.joinToString("、").ifBlank { "待定" })
+                        DetailRow("备注", course.notes.ifBlank { "暂无" })
                         Text(
                             if (course.manual) "手动添加" else if (course.localId != null) "学校教务 · 已单独修改" else "学校教务",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                            color = palette.textMuted,
                         )
                     }
                 },
@@ -723,10 +739,16 @@ private fun SignedInWorkspace(
                             detail = null
                             editCourse = target
                             editing = true
-                        }) { Text("编辑/调课") }
+                        }) { Text("编辑/调课", color = palette.accent, fontWeight = FontWeight.Medium) }
                     }
                 } else null,
-                confirmButton = { FilledTonalButton(onClick = { detail = null }) { Text("关闭") } },
+                confirmButton = {
+                    OutlinedButton(
+                        onClick = { detail = null },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.8.dp, palette.borderSubtle),
+                    ) { Text("关闭", color = palette.textSecondary) }
+                },
             )
         }
     }
@@ -1358,6 +1380,28 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    val palette = LocalAppPalette.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            label,
+            Modifier.width(44.dp),
+            fontSize = 10.sp,
+            lineHeight = 20.sp,
+            letterSpacing = 1.sp,
+            color = palette.textMuted,
+        )
+        Text(
+            value,
+            Modifier.weight(1f),
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = palette.textPrimary,
+        )
     }
 }
 
