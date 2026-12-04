@@ -689,10 +689,26 @@ private fun SignedInWorkspace(
                                 textAlign = TextAlign.Center,
                             )
                         }
-                        FilledTonalButton(
-                            onClick = { syncResult = null; model.dismissSyncNotice() },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("确认") }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (reason?.contains("重新登录") == true) {
+                                TextButton(
+                                    onClick = {
+                                        syncResult = null
+                                        model.dismissSyncNotice()
+                                        model.logout()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("重新登录", color = palette.accent) }
+                            }
+                            FilledTonalButton(
+                                onClick = { syncResult = null; model.dismissSyncNotice() },
+                                modifier = Modifier.weight(1f).height(44.dp),
+                            ) { Text("确认") }
+                        }
                     }
                 }
             }
@@ -1415,8 +1431,15 @@ private data class AdjustState(
     val mode: AdjustMode = AdjustMode.Move,
 )
 
-private fun sameManualCourse(a: SchoolCourse, b: SchoolCourse): Boolean =
-    a.localId != null && a.localId == b.localId
+private fun sameManualCourse(a: SchoolCourse, b: SchoolCourse): Boolean {
+    val idA = a.localId
+    val idB = b.localId
+    if (idA != null && idB != null) return idA == idB
+    // localId 可能为空（旧数据或特殊来源），退化为课程+日期+时间匹配，
+    // 避免调整时原块没有被隐藏而出现两个块。
+    return a.lessonId == b.lessonId && a.date == b.date &&
+        a.start == b.start && a.end == b.end
+}
 
 private fun snapTime(minutes: Int): LocalTime {
     val snapped = ((minutes + 2) / 5) * 5

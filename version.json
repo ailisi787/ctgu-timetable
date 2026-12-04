@@ -1,11 +1,11 @@
 {
-  "versionCode": 20,
-  "versionName": "1.2.0",
+  "versionCode": 21,
+  "versionName": "1.2.1",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. UI 按 Paper, ink & clay 编辑部风格统一：大号衬线标题、字距小标签、细分隔线\n2. 色值对齐参考稿：纸 #FAF9F5、墨 #141413、陶土 #CC785C\n3. 卡片底色改为纸白，边框与网格线调暖\n4. 保留拖动调整、可选提醒时间与登录续期修复",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.0/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.0/ctgu-timetable-latest.apk",
+  "changelog": "1. 调整模式兼容旧数据，拖动时不再出现重复块\n2. 登录过期提示框增加「重新登录」按钮\n3. 保留拖动调整、提醒时间自选、编辑部风格 UI 与新图标",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.1/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.1/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }
