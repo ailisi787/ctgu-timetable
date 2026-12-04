@@ -57,8 +57,10 @@ data class SchoolCourse(
     val localId: String? = null,
     val notes: String = "",
     val manual: Boolean = false,
-    /** 自己添加的安排是否在课前 15 分钟发本地提醒。 */
+    /** 自己添加的安排是否在课前发本地提醒。 */
     val remind: Boolean = false,
+    /** 提前多少分钟提醒（默认 15）。 */
+    val remindMinutes: Int = 15,
 )
 
 data class WeekPreview(

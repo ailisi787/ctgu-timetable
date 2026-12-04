@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +50,7 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
     var notes by remember { mutableStateOf(original?.notes ?: "") }
     var slots by remember { mutableStateOf(listOf(initialSlot)) }
     var remind by remember { mutableStateOf(original?.remind ?: false) }
+    var remindMinutes by remember { mutableStateOf(original?.remindMinutes ?: 15) }
     var weekPicker by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<String?>(null) }
@@ -56,6 +59,13 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> remind = granted }
+    fun setRemind(on: Boolean) {
+        if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            remind = on
+        }
+    }
     val dirty = name != (original?.name ?: "") || teacher != (original?.teachers?.joinToString("、") ?: "") ||
         notes != (original?.notes ?: "") || remind != (original?.remind ?: false) ||
         slots != listOf(initialSlot)
@@ -63,12 +73,13 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
     fun submit(delete: Boolean = false) {
         error = null
         try {
-            val expanded = if (delete) emptyList() else ManualSchedule.expand(semester, name, teacher, notes, slots, remind)
+            val expanded = if (delete) emptyList() else ManualSchedule.expand(
+                semester, name, teacher, notes, slots, remind, remindMinutes)
             val courses = if (original != null && expanded.isNotEmpty()) listOf(expanded.single().copy(
                 lessonId = original.lessonId, localId = original.localId, manual = original.manual,
                 teachers = if (teacher == original.teachers.joinToString("、")) original.teachers else expanded.single().teachers,
                 rooms = if (slots.single().location == original.rooms.joinToString("、")) original.rooms else expanded.single().rooms,
-                remind = remind)) else expanded
+                remind = remind, remindMinutes = remindMinutes)) else expanded
             onSave(courses, delete) { failure -> if (failure == null) onDismiss() else error = failure }
         } catch (e: SchoolFailure) { error = e.message }
     }
@@ -264,29 +275,65 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
                         border = BorderStroke(0.8.dp, palette.borderSubtle),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
+                        Column(
                             Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("课前提醒", fontSize = 14.sp, color = palette.textPrimary)
-                                Text(
-                                    "开始前 15 分钟发一条本地通知",
-                                    fontSize = 11.5.sp,
-                                    color = palette.textMuted,
+                            Row(
+                                Modifier.fillMaxWidth().clickable(enabled = !busy) { setRemind(!remind) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "课前提醒",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        if (remind) "开始前 $remindMinutes 分钟发一条本地通知"
+                                        else "点这里打开课前提醒",
+                                        fontSize = 11.5.sp,
+                                        color = if (remind) palette.accent else palette.textMuted,
+                                    )
+                                }
+                                Switch(
+                                    checked = remind,
+                                    enabled = !busy,
+                                    onCheckedChange = { setRemind(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = palette.accent,
+                                        checkedBorderColor = palette.accent,
+                                        uncheckedThumbColor = palette.textMuted,
+                                        uncheckedTrackColor = palette.bgElevated,
+                                        uncheckedBorderColor = palette.textMuted.copy(alpha = 0.55f),
+                                    ),
                                 )
                             }
-                            Switch(
-                                checked = remind,
-                                enabled = !busy,
-                                onCheckedChange = { on ->
-                                    if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        remind = on
+                            if (remind) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(5, 10, 15, 30, 60).forEach { minutes ->
+                                        val selected = remindMinutes == minutes
+                                        Surface(
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = if (selected) palette.accent else palette.bgElevated,
+                                            border = if (selected) null else BorderStroke(0.7.dp, palette.borderSubtle),
+                                            modifier = Modifier.weight(1f).clickable(enabled = !busy) {
+                                                remindMinutes = minutes
+                                            },
+                                        ) {
+                                            Text(
+                                                "$minutes 分钟",
+                                                Modifier.padding(vertical = 7.dp),
+                                                textAlign = TextAlign.Center,
+                                                fontSize = 11.sp,
+                                                color = if (selected) Color.White else palette.textSecondary,
+                                            )
+                                        }
                                     }
-                                },
-                            )
+                                }
+                            }
                         }
                     }
 

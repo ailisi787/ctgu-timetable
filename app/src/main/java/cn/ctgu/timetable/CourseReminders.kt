@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -14,16 +15,45 @@ import androidx.work.WorkerParameters
 import cn.ctgu.timetable.data.LocalTimetableStore
 import cn.ctgu.timetable.data.TimetableDatabase
 import cn.ctgu.timetable.school.SchoolCourse
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 /** 自己添加的课程/事件：开始前 15 分钟发一条本地通知。 */
 internal object CourseReminders {
     const val CHANNEL_ID = "course_reminders"
     const val WORK_NAME = "course-reminders"
+    private const val ONCE_TAG = "course-reminder-once"
     private const val LEAD_MINUTES = 15L
+
+    /**
+     * 按每个安排自己选的提前分钟数，给未来的安排各排一个一次性任务。
+     * 15 分钟的周期任务只能兜底，5/10 分钟这种短提醒必须靠精确的一次性任务。
+     */
+    fun scheduleAll(context: Context, courses: List<SchoolCourse>) {
+        createChannel(context)
+        val manager = WorkManager.getInstance(context)
+        runCatching { manager.cancelAllWorkByTag(ONCE_TAG) }
+        val zone = ZoneId.of("Asia/Shanghai")
+        val now = ZonedDateTime.now(zone)
+        courses.asSequence()
+            .filter { it.manual && it.remind && !it.date.isBefore(now.toLocalDate()) }
+            .forEach { course ->
+                val start = course.date.atTime(course.start).atZone(zone)
+                if (!start.isAfter(now)) return@forEach
+                val lead = course.remindMinutes.coerceIn(1, 240).toLong()
+                val notifyAt = start.minusMinutes(lead)
+                val delay = Duration.between(now, notifyAt).toMillis().coerceAtLeast(0)
+                val request = OneTimeWorkRequestBuilder<CourseReminderWorker>()
+                    .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+                    .addTag(ONCE_TAG)
+                    .build()
+                manager.enqueue(request)
+            }
+    }
 
     fun ensureScheduled(context: Context) {
         createChannel(context)
@@ -75,10 +105,11 @@ internal object CourseReminders {
 
     fun leadMinutes(): Long = LEAD_MINUTES
 
-    /** 是否到了该提醒的时间（课前 15 分钟到开课之间）。 */
+    /** 是否到了该提醒的时间（用户选的提前分钟数到开课之间）。 */
     fun shouldNotify(course: SchoolCourse, today: LocalDate, now: LocalTime): Boolean {
         if (!course.manual || !course.remind || course.date != today) return false
-        val notifyAt = course.start.minusMinutes(LEAD_MINUTES)
+        val lead = course.remindMinutes.coerceIn(1, 240)
+        val notifyAt = course.start.minusMinutes(lead.toLong())
         return !now.isBefore(notifyAt) && now.isBefore(course.start)
     }
 }

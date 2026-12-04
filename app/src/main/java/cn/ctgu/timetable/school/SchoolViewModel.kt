@@ -103,6 +103,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 storageProblem = true
                 errors.add("本地课表读取失败，未清空或覆盖数据。")
             }
+            local?.let {
+                runCatching { cn.ctgu.timetable.CourseReminders.scheduleAll(getApplication(), it.effectiveCourses) }
+            }
             try { session = vault.load() } catch (_: Exception) {
                 vaultProblem = true
                 errors.add("无法读取保存的登录信息，请重新登录。")
@@ -389,6 +392,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 val result = epoch.commit(ticket) {
                     store.edit(semester, courses, original, delete)
                 }
+                runCatching { cn.ctgu.timetable.CourseReminders.scheduleAll(getApplication(), result.effectiveCourses) }
                 main.post {
                     if (epoch.current() == ticket) {
                         state = state.copy(busy = false, stored = result,
@@ -490,12 +494,21 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             Thread.sleep(4_500)
             epoch.check(ticket)
             try {
+                return block(requireSession(ticket))
+            } catch (retry: Exception) {
+                if (!isSecurityFailure(retry)) throw retry
+            }
+            // 第三次：用门户页走一遍 CAS 单点登录，通常能自动换到新的 JSESSIONID
+            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = CTGU_PORTAL_URL) }
+            Thread.sleep(6_000)
+            epoch.check(ticket)
+            try {
                 block(requireSession(ticket))
             } catch (retry: Exception) {
                 // 仍然失败也不要清登录态：保留会话让用户稍后重试，
                 // 只有真正返回登录页（SchoolSessionExpired）才退出。
                 if (isSecurityFailure(retry)) {
-                    throw SchoolFailure("教务安全校验暂时未通过，请稍后重试。登录状态已保留。")
+                    throw SchoolFailure("教务登录已过期，请重新登录。登录状态已保留。")
                 }
                 throw retry
             }
@@ -779,6 +792,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         backupTask("恢复中…") { ticket, account ->
             epoch.commit(ticket) { store.restore(account, backup) }
             val current = store.load()!!
+            runCatching { cn.ctgu.timetable.CourseReminders.scheduleAll(getApplication(), current.effectiveCourses) }
             val choices = store.semesters()
             val key = store.currentKey()
             WeeklySync.attempt(getApplication())
