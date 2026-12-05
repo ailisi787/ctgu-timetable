@@ -157,8 +157,17 @@ fun TimetableHome(model: SchoolViewModel) {
                 }
                 AppUpdateOverlays(updateController)
                 if (state.signedIn) {
-                    // 遇到 403 时 warmupTick 变化，重新挂载预热页刷新 WAF Cookie
-                    key(state.warmupTick) { SessionWarmer(state.warmupUrl ?: CTGU_WARMUP_URL) }
+                    // 遇到 403 时 warmupTick 变化，重新挂载预热页刷新 WAF Cookie；
+                    // 会话过期时同一个页面会走 CAS 单点登录自动续期，加载完把新 Cookie 收进保险箱。
+                    key(state.warmupTick) {
+                        SessionWarmer(
+                            state.warmupUrl ?: CTGU_WARMUP_URL,
+                            state.warmupTick,
+                            model::onWarmupPageStarted,
+                            model::onWarmupPageFinished,
+                            model::onWarmupPageFailed,
+                        )
+                    }
                 }
             }
         }
@@ -1240,7 +1249,13 @@ private fun LoginPage(
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SessionWarmer(url: String) {
+private fun SessionWarmer(
+    url: String,
+    generation: Long,
+    onPageStarted: (Long, String?) -> Unit,
+    onPageFinished: (Long, String?) -> Unit,
+    onPageFailed: (Long, String?) -> Unit,
+) {
     val context = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
     DisposableEffect(Unit) {
@@ -1258,9 +1273,27 @@ private fun SessionWarmer(url: String) {
                 settings.domStorageEnabled = true
                 settings.databaseEnabled = true
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                // 续期不能拿缓存页冒充「已经回到教务站」
+                settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        onPageStarted(generation, url)
+                    }
+
                     override fun onPageFinished(view: WebView, url: String?) {
                         CookieManager.getInstance().flush()
+                        onPageFinished(generation, url)
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: android.webkit.WebResourceRequest,
+                        error: android.webkit.WebResourceError,
+                    ) {
+                        // 主文档加载失败要单独通知：这是网络问题，不是登录失效
+                        if (request.isForMainFrame) onPageFailed(generation, request.url.toString())
                     }
                 }
                 loadUrl(url)

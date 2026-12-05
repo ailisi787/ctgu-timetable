@@ -80,6 +80,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private val store = LocalTimetableStore(TimetableDatabase.get(application).timetable())
     // Only the worker accesses the cookie. UI state never contains it.
     @Volatile private var session: CtguSession? = null
+    // 隐藏预热 WebView 最近加载完成的页面（主线程写、工作线程读）
+    @Volatile private var warmupPageUrl: String? = null
+    // 预热页主文档加载失败（网络问题），不能当成「登录态还有效」
+    @Volatile private var warmupPageError: String? = null
+    // 每次重新挂载预热页都换一个代号，旧 WebView 迟到的回调直接丢弃
+    private val warmupGeneration = java.util.concurrent.atomic.AtomicLong(0)
+    // 静默续期进行中：外部（onResume / 10 分钟保活）不要重建 WebView
+    @Volatile private var renewing = false
     private var schoolTermId: String? = null
     private var allRooms: List<FreeRoom> = emptyList()
     private var matrixRooms: List<FreeRoom> = emptyList()
@@ -91,6 +99,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private val resultListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "result") main.post { refreshBackgroundResult() }
     }
+    // 后台任务结束时不会改变 UI 状态，用它过几秒再检查一次自动同步
+    private val autoSyncRetry = Runnable { checkAutomaticSync() }
 
     init {
         schedulePrefs.registerOnSharedPreferenceChangeListener(resultListener)
@@ -162,6 +172,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     publish(ticket) { it.copy(signedIn = true, vaultProblem = false, semesters = buildTermChoices()) }
                     syncCurrentTerm(ticket, fresh, automatic = false, promptIfUnknown = false)
                 }
+                // 重新登录后让预热页换一个与当前代号一致的新实例，
+                // 避免退出登录时被丢弃的 tick 让新 WebView 的回调一直被忽略。
+                main.post { if (epoch.current() == ticket) warmupSession() }
             } catch (e: Exception) {
                 publish(ticket) { it.copy(busy = false, error = if (e is SchoolFailure) e.message else "登录后读取失败，请重试。") }
             }
@@ -358,7 +371,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 WeeklySync.attempt(getApplication())
                 val active = requireSession(ticket)
                 val stored = runCatching { store.load() }.getOrNull()
-                val liveTerm = runCatching { SchoolApi(active).currentTermId() }.getOrNull()
+                // 学期探测也走静默续期：否则换学期当天会话过期时，会把旧学期当成当前学期同步
+                val liveTerm = try {
+                    retryAfterWarmup(ticket, CTGU_WARMUP_URL) { SchoolApi(it).currentTermIdStrict() }
+                } catch (e: SchoolSessionExpired) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
                 schoolTermId = liveTerm ?: schoolTermId
                 if (stored != null && liveTerm != null && stored.download.semester.id != liveTerm) {
                     publish(ticket) {
@@ -411,17 +431,60 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 重新加载隐藏的教务模块页，刷新 WAF 的 _WEU Cookie。 */
+    /** 重新加载隐藏的教务模块页，刷新 WAF 的 _WEU Cookie；会话过期时也会借机静默重登。 */
     fun warmupSession(url: String = CTGU_WARMUP_URL) {
+        // 续期自己会挂载并等待 WebView，这时重建会打断 CAS 回跳
+        if (renewing) return
         if (state.signedIn && !state.storageProblem) {
-            state = state.copy(warmupTick = state.warmupTick + 1, warmupUrl = url)
+            val generation = warmupGeneration.incrementAndGet()
+            warmupPageUrl = null
+            warmupPageError = null
+            state = state.copy(warmupTick = generation, warmupUrl = url)
         }
+    }
+
+    /**
+     * 隐藏的预热 WebView 每加载完一页就回调一次（主线程）。
+     * 教务在 CAS 静默重登后会换发新的 JSESSIONID，这里把最新 Cookie 收进保险箱，
+     * 让后台同步和下次启动都用上有效会话。
+     */
+    fun onWarmupPageStarted(generation: Long, url: String?) {
+        if (generation != warmupGeneration.get()) return
+        // 一开始导航就说明已经离开上一页，避免把「正在从登录页跳走」误判成密码页
+        warmupPageUrl = url
+    }
+
+    fun onWarmupPageFinished(generation: Long, url: String?) {
+        if (generation != warmupGeneration.get()) return
+        // 注意：加载失败时 WebView 也会回调 onPageFinished，所以这里不能清掉失败标记；
+        // 失败标记只在下一次 warmupSession / 静默续期开始时重置。
+        warmupPageUrl = url
+        // 加载失败的页面也会回调 onPageFinished，这时 Cookie 可能是残缺的，不要覆盖保险箱。
+        // 普通预热没有接口验证兜底，要求同时具备 JSESSIONID 与 _WEU 才保存。
+        if (url != null && warmupPageError == null && SilentRenewal.isJwappPage(url)) {
+            val ticket = epoch.current()
+            worker.execute { adoptLiveCookie(ticket, requireWaf = true) }
+        }
+    }
+
+    /** 预热页主文档加载失败：多半是断网，不能据此判定登录失效。 */
+    fun onWarmupPageFailed(generation: Long, url: String?) {
+        if (generation != warmupGeneration.get()) return
+        warmupPageUrl = null
+        warmupPageError = url ?: "load-failed"
     }
 
     fun checkAutomaticSync() {
         if (state.backupPreview != null || state.syncReview != null || state.termPrompt != null) return
         refreshBackgroundResult()
-        if (!state.busy && state.signedIn && !state.storageProblem && !state.vaultProblem && SchoolWorkQueue.backgroundTasks.get() == 0) {
+        if (SchoolWorkQueue.backgroundTasks.get() != 0) {
+            // 后台任务结束不会触发任何 UI 状态变化，过几秒再检查一次，
+            // 否则后台同步刚失败（例如会话过期）时，前台会一直停在旧课表。
+            main.removeCallbacks(autoSyncRetry)
+            main.postDelayed(autoSyncRetry, 4_000)
+            return
+        }
+        if (!state.busy && state.signedIn && !state.storageProblem && !state.vaultProblem) {
             val successfulAt = state.currentSuccessfulAt ?: return
             if (SyncTiming.due(successfulAt, schedulePrefs.getLong("attempt", 0), System.currentTimeMillis())) {
                 readCurrent(automatic = true)
@@ -473,37 +536,157 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         return message.contains("安全校验") || message.contains("401") || message.contains("403")
     }
 
+    private fun liveCookie(): String? = runCatching {
+        android.webkit.CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * 把 WebView 里最新的会话 Cookie 收进保险箱（静默重登后 JSESSIONID 会变化）。
+     * ticket 必须是发起这次操作时拿到的 epoch 票，不能用执行时的当前值 ——
+     * 否则「退出登录」发生在排队期间时，会把会话又写回去。
+     */
+    private fun adoptLiveCookie(ticket: Long, requireWaf: Boolean = false): CtguSession? {
+        val current = session ?: runCatching { vault.load() }.getOrNull() ?: return null
+        val live = liveCookie()
+            ?.takeIf { it.contains("JSESSIONID") && (!requireWaf || it.contains("_WEU")) }
+            ?: return null
+        if (live == current.cookie) return current
+        return try {
+            // 用 epoch.commit 和「退出登录」串行化：退出后绝不会再把会话写回来
+            epoch.commit(ticket) {
+                val fresh = CtguSession(live, current.account)
+                session = fresh
+                runCatching { vault.save(fresh) }
+                android.util.Log.i("CTGU", "adopted refreshed session (cookieLen=${live.length})")
+                fresh
+            }
+        } catch (_: SchoolFailure) {
+            null
+        }
+    }
+
+    /** 用候选 Cookie 真正请求一次需要登录的接口，确认会话是否可用。 */
+    private fun verifySession(cookie: String): VerifyOutcome = try {
+        val api = SchoolApi(CtguSession(cookie, session?.account ?: ACCOUNT_LABEL))
+        if (api.verifySession()) VerifyOutcome.OK else VerifyOutcome.EXPIRED
+    } catch (_: SchoolSessionExpired) {
+        VerifyOutcome.EXPIRED
+    } catch (_: Exception) {
+        VerifyOutcome.UNREACHABLE
+    }
+
+    /**
+     * 会话过期时的无感续期：让隐藏的 WebView 重新打开教务模块页。
+     * 教务发现会话失效会跳到学校统一身份认证，而 CAS 仍认得 WebView 里保存的登录 Cookie，
+     * 于是自动回跳并下发新的 JSESSIONID —— 全程不需要用户再输密码。
+     * 只有 CAS 登录态本身也过期（登录表单真的被渲染出来）时才会失败。
+     */
+    private fun renewSessionSilently(ticket: Long, warmupUrl: String, timeoutMs: Long = 20_000): Boolean {
+        renewing = true
+        return try {
+            renewSessionSilentlyInner(ticket, warmupUrl, timeoutMs)
+        } finally {
+            renewing = false
+        }
+    }
+
+    private fun renewSessionSilentlyInner(ticket: Long, warmupUrl: String, timeoutMs: Long): Boolean {
+        val renewal = SilentRenewal(
+            load = {
+                val generation = warmupGeneration.incrementAndGet()
+                warmupPageUrl = null
+                warmupPageError = null
+                publish(ticket) { ui ->
+                    // 期间如果又挂载了更新的预热页，不要用旧代号把它顶回去
+                    if (generation < ui.warmupTick) ui
+                    else ui.copy(warmupTick = generation, warmupUrl = warmupUrl, status = "正在恢复登录状态…")
+                }
+            },
+            currentCookie = ::liveCookie,
+            loadedPage = { warmupPageUrl },
+            loadError = { warmupPageError },
+            verifySession = ::verifySession,
+            adoptCookie = { adoptLiveCookie(ticket) != null },
+            checkAlive = { epoch.check(ticket) },
+        )
+        return when (renewal.run(timeoutMs)) {
+            RenewOutcome.RENEWED -> {
+                android.util.Log.i("CTGU", "silent re-login ok")
+                true
+            }
+            RenewOutcome.NEEDS_PASSWORD -> {
+                // 只有真的渲染出登录表单，才说明统一身份认证也过期了
+                android.util.Log.w("CTGU", "silent re-login needs password")
+                false
+            }
+            RenewOutcome.NETWORK_ERROR -> {
+                // 页面根本没加载出来（断网等），保留登录态，按网络错误处理
+                throw SchoolFailure("连接学校失败，请检查网络后重试。登录状态已保留。")
+            }
+            RenewOutcome.TIMEOUT -> {
+                // 超时没有「会话已失效」的证据，不能因此把用户登出
+                android.util.Log.w("CTGU", "silent re-login timed out")
+                throw SchoolFailure("网络较慢，暂时无法确认登录状态，请稍后重试。登录状态已保留。")
+            }
+        }
+    }
+
     /** 遇到安全校验失败时：重挂对应模块的隐藏网页预热，最多重试两次。 */
     private fun <T> retryAfterWarmup(ticket: Long, warmupUrl: String, block: (CtguSession) -> T): T {
-        val active = requireSession(ticket)
-        return try {
-            block(active)
+        // 一次请求最多触发一次静默重登，避免登录态真的失效时反复等待
+        var renewed = false
+        fun attempt(): T = try {
+            block(requireSession(ticket))
+        } catch (e: SchoolSessionExpired) {
+            if (renewed) throw e
+            renewed = true
+            if (!renewSessionSilently(ticket, warmupUrl)) throw e
+            block(requireSession(ticket))
+        }
+        try {
+            return attempt()
         } catch (e: Exception) {
+            if (e is SchoolSessionExpired) throw e
             if (!isSecurityFailure(e)) throw e
             // 第一次：预热后重试
-            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = warmupUrl) }
+            warmupPageUrl = null
+            warmupPageError = null
+            var generation = warmupGeneration.incrementAndGet()
+            publish(ticket) { ui ->
+                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
+            }
             Thread.sleep(4_000)
             epoch.check(ticket)
             try {
-                return block(requireSession(ticket))
+                return attempt()
             } catch (retry: Exception) {
                 if (!isSecurityFailure(retry)) throw retry
             }
             // 第二次：WAF 有时要两次刷新才放行，再试一次
-            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = warmupUrl) }
+            warmupPageUrl = null
+            warmupPageError = null
+            generation = warmupGeneration.incrementAndGet()
+            publish(ticket) { ui ->
+                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
+            }
             Thread.sleep(4_500)
             epoch.check(ticket)
             try {
-                return block(requireSession(ticket))
+                return attempt()
             } catch (retry: Exception) {
                 if (!isSecurityFailure(retry)) throw retry
             }
             // 第三次：用门户页走一遍 CAS 单点登录，通常能自动换到新的 JSESSIONID
-            publish(ticket) { it.copy(warmupTick = it.warmupTick + 1, warmupUrl = CTGU_PORTAL_URL) }
+            warmupPageUrl = null
+            warmupPageError = null
+            generation = warmupGeneration.incrementAndGet()
+            publish(ticket) { ui ->
+                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = CTGU_PORTAL_URL)
+            }
             Thread.sleep(6_000)
             epoch.check(ticket)
             try {
-                block(requireSession(ticket))
+                return attempt()
             } catch (retry: Exception) {
                 // 仍然失败也不要清登录态：保留会话让用户稍后重试，
                 // 只有真正返回登录页（SchoolSessionExpired）才退出。
@@ -841,9 +1024,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             else "本次操作未完成，请重试。原有课表已保留。"
         approve(ticket, message)
         val needsWarmup = message.contains("401") || message.contains("403") || message.contains("安全校验")
+        if (needsWarmup) {
+            warmupPageUrl = null
+            warmupPageError = null
+        }
+        val generation = if (needsWarmup) warmupGeneration.incrementAndGet() else null
         publish(ticket) {
             it.copy(busy = false, error = message, status = "本次操作失败，本地课表保留。",
-                warmupTick = if (needsWarmup) it.warmupTick + 1 else it.warmupTick)
+                warmupTick = generation?.let { g -> maxOf(g, it.warmupTick) } ?: it.warmupTick)
         }
     }
 
@@ -930,6 +1118,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         schedulePrefs.unregisterOnSharedPreferenceChangeListener(resultListener)
+        main.removeCallbacks(autoSyncRetry)
         epoch.invalidate()
     }
 

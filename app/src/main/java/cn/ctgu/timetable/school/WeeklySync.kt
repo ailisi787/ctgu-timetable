@@ -38,8 +38,8 @@ internal object WeeklySync {
 }
 
 /**
- * 每周后台同步。Cookie 登录没有密码可用于自动续期，
- * 因此会话失效时只记录失败，等用户下次打开应用重新网页登录。
+ * 每周后台同步。后台没有网页环境，无法走 CAS 静默续期，
+ * 因此会话失效时只保留登录信息，等用户下次打开应用由前台 WebView 自动恢复。
  */
 class WeeklySyncWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result {
@@ -86,9 +86,10 @@ class WeeklySyncWorker(context: Context, parameters: WorkerParameters) : Worker(
                     }
                     Result.success()
                 } catch (e: SchoolSessionExpired) {
-                    // 后台确认会话失效时清掉保存的会话，下次打开应用会回到登录页
-                    runCatching { LoginVault(applicationContext).clear() }
-                    WeeklySync.result(applicationContext, "登录已失效，请打开应用重新登录教务。")
+                    // 后台没有 WebView，没法静默续期。不要清掉登录信息：
+                    // 下次打开应用时前台会借 CAS 登录态自动恢复。
+                    // 把本次尝试记为未发生，让前台一打开就能重新同步。
+                    WeeklySync.prefs(applicationContext).edit().putLong("attempt", 0).apply()
                     Result.success()
                 } catch (e: Exception) {
                     if (isStopped || SchoolWorkQueue.accountEpoch.current() != ticket) Result.success()

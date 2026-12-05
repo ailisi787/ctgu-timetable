@@ -169,17 +169,34 @@ class SchoolApi(
         true
     }
 
+    /**
+     * 轻量会话探测：Cookie 能正常访问需要登录的接口时返回 true；
+     * 明确被踢回登录页时返回 false；断网 / WAF 等其他错误照常抛出，
+     * 让调用方区分「会话真的失效」和「探测本身失败」。
+     */
+    fun verifySession(): Boolean = try {
+        transport.post(CURRENT_TERM_PATH, "")
+        true
+    } catch (_: SchoolSessionExpired) {
+        false
+    }
+
     /** 学校自己的当前学年学期，避免用本机日期猜测。 */
     fun currentTermId(): String? = try {
+        currentTermIdStrict()
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 与 [currentTermId] 相同，但会话失效 / 网络错误会抛出，交给预热重试逻辑处理。 */
+    fun currentTermIdStrict(): String? {
         val root = transport.post(CURRENT_TERM_PATH, "")
         val obj = root.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         val datas = obj.get("datas")?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         val node = datas.get("dqxnxq")?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
         val rows = node.get("rows")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
         val first = rows.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
-        first.get("DM")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
+        return first.get("DM")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
     }
 
     /** 某天全部教室（不含节次信息），用来构建校区/教学楼列表。 */
