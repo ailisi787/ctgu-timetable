@@ -112,7 +112,7 @@ internal class SilentRenewal(
     companion object {
         private const val POLL_MS = 350L
         // 登录页可能只是 CAS 自动回跳的中间页，给慢网留足时间
-        private const val LOGIN_PAGE_GRACE_MS = 8_000L
+        private const val LOGIN_PAGE_GRACE_MS = 12_000L
         private const val VERIFY_INTERVAL_MS = 2_000L
 
         /** 取出 Cookie 里的 JSESSIONID 值；没有就返回 null。 */

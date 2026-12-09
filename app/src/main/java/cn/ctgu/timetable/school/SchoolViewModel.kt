@@ -581,7 +581,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
      * 于是自动回跳并下发新的 JSESSIONID —— 全程不需要用户再输密码。
      * 只有 CAS 登录态本身也过期（登录表单真的被渲染出来）时才会失败。
      */
-    private fun renewSessionSilently(ticket: Long, warmupUrl: String, timeoutMs: Long = 30_000): Boolean {
+    private fun renewSessionSilently(ticket: Long, warmupUrl: String, timeoutMs: Long = 35_000): Boolean {
         renewing = true
         return try {
             var outcome = runRenewal(ticket, warmupUrl, timeoutMs)

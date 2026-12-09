@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -190,6 +194,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     var syncing by remember { mutableStateOf(false) }
     var syncNote by remember { mutableStateOf<String?>(null) }
+    var lastSyncAt by remember { mutableStateOf(0L) }
 
     fun refreshLoginState() {
         val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
@@ -238,24 +243,10 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里；
                 // 用户手动删除过的 id 不再恢复。
                 val incoming = sync.items
-                // 列表是空的（用户点过「清空」）时，同步要能重新拉回来，
-                // 不能被之前的「已删除」记录一直挡住。
-                val blocked = if (items.isEmpty()) {
-                    store.clearDeleted()
-                    emptySet()
-                } else {
-                    store.deletedIds()
-                }
-                val fresh = incoming.filterNot { it.id in blocked }
-                // 没取到的课程保留上一次的条目，不要因为一门课失败把它的作业清掉
-                val failedPrefixes = sync.failedCourseIds.map { "ykt|$it|" }
-                val oldForFailed = items.filter { item ->
-                    failedPrefixes.any { item.id.startsWith(it) }
-                }
-                val kept = items.filter { !it.id.startsWith("ykt|") } + oldForFailed
-                val merged = store.merge(kept, fresh)
+                val merged = mergeHomework(store, items, sync)
                 items = merged
                 store.save(merged)
+                lastSyncAt = System.currentTimeMillis()
                 val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
                     .format(java.util.Date())
                 syncNote = when {
@@ -277,8 +268,30 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
 
     // 打开作业页签时自动同步全部课程（有登录 Cookie 才拉接口）
     LaunchedEffect(Unit) {
-        val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
-        if (cookie.contains("sessionid") || cookie.contains("university_id")) syncAll()
+        refreshLoginState()
+        if (loggedIn) syncAll()
+    }
+
+    // 在网页里登录成功后立即同步一次，不用再手动点「同步」
+    LaunchedEffect(loggedIn) {
+        if (loggedIn) syncAll()
+    }
+
+    // 从后台回到前台时，如果超过一分钟没同步过，自动刷新一次
+    val lifecycleOwner = LocalContext.current as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val cookie = CookieManager.getInstance().getCookie("https://$YUKETANG_HOST") ?: ""
+                if ((cookie.contains("sessionid") || cookie.contains("university_id")) &&
+                    System.currentTimeMillis() - lastSyncAt > 60_000
+                ) {
+                    syncAll()
+                }
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
 
     pendingDelete?.let { target ->

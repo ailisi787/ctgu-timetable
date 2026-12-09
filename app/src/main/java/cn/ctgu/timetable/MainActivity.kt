@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // 自己添加的课程/事件：课前 15 分钟的本地提醒
         CourseReminders.ensureScheduled(this)
+        // 雨课堂作业/考试后台定期同步；教务会话后台保活
+        HomeworkSync.schedule(this)
+        cn.ctgu.timetable.school.SessionKeepAlive.schedule(this)
         val model = ViewModelProvider(this)[SchoolViewModel::class.java]
         setContent {
             TimetableHome(model)

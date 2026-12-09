@@ -1304,6 +1304,23 @@ private fun SessionWarmer(
     )
 }
 
+/**
+ * 学校统一身份认证登录页上的「记住我 / 免登录」选项：自动勾选。
+ * 这样下次登录时 CAS 会下发更长期的登录 Cookie，静默续期能维持更久。
+ * 找不到对应复选框时什么也不做，不影响正常登录。
+ */
+private const val REMEMBER_ME_SCRIPT = """(function(){try{
+var bs=document.querySelectorAll('input[type="checkbox"]');
+for(var i=0;i<bs.length;i++){
+  var b=bs[i],id=b.id||'',name=b.name||'';
+  var lab=id?document.querySelector('label[for="'+id+'"]'):null;
+  var txt=((lab&&lab.innerText)||(b.parentElement&&b.parentElement.innerText)||'');
+  if(/remember|记住|免登录|自动登录|一周|7天/i.test((id+' '+name+' '+txt))){
+    if(!b.checked){b.checked=true;b.dispatchEvent(new Event('change',{bubbles:true}));b.dispatchEvent(new Event('input',{bubbles:true}));}
+  }
+}
+}catch(e){}})();"""
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
@@ -1381,6 +1398,11 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                             val loginPage = currentUrl.contains("dbLogin", ignoreCase = true) ||
                                 currentUrl.contains("authserver", ignoreCase = true) ||
                                 currentUrl.contains("/cas/", ignoreCase = true)
+                            if (loginPage) {
+                                // 自动勾选「记住我」，延长统一认证会话的寿命
+                                view.evaluateJavascript(REMEMBER_ME_SCRIPT, null)
+                                view.postDelayed({ view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }, 900)
+                            }
                             val hasSession = !cookie.isNullOrBlank() && cookie.contains("JSESSIONID")
                             val hasWafCookie = !cookie.isNullOrBlank() && cookie.contains("_WEU")
                             // 登录页已离开、会话 Cookie 与 WAF Cookie 都齐了才算登录成功。
