@@ -62,10 +62,24 @@ internal class SilentRenewal(
 
             val page = loadedPage()
             if (page != null && isLoginPage(page)) {
-                // 登录表单被真正渲染出来，说明统一身份认证也过期了，再等没有意义。
-                // 给自动回跳留一点时间，避免把正常的 CAS 跳转误判成登录页。
-                sleep(LOGIN_PAGE_GRACE_MS)
-                if (loadedPage()?.let(::isLoginPage) == true) return RenewOutcome.NEEDS_PASSWORD
+                // 登录页可能只是 CAS 自动回跳的中间页：学校统一认证仍有效时，
+                // 它会自己跳走。给它足够的时间，并在期间持续观察是否已经离开；
+                // 只有登录页一直停在那里，才说明真的需要用户输密码。
+                val seenAt = now()
+                var leftLoginPage = false
+                while (now() - seenAt < LOGIN_PAGE_GRACE_MS) {
+                    checkAlive()
+                    if (loadError() != null) return RenewOutcome.NETWORK_ERROR
+                    val current = loadedPage()
+                    if (current == null || !isLoginPage(current)) {
+                        leftLoginPage = true
+                        break
+                    }
+                    sleep(POLL_MS)
+                }
+                if (!leftLoginPage && loadedPage()?.let(::isLoginPage) == true) {
+                    return RenewOutcome.NEEDS_PASSWORD
+                }
             }
 
             val live = currentCookie()
@@ -97,7 +111,8 @@ internal class SilentRenewal(
 
     companion object {
         private const val POLL_MS = 350L
-        private const val LOGIN_PAGE_GRACE_MS = 2_000L
+        // 登录页可能只是 CAS 自动回跳的中间页，给慢网留足时间
+        private const val LOGIN_PAGE_GRACE_MS = 8_000L
         private const val VERIFY_INTERVAL_MS = 2_000L
 
         /** 取出 Cookie 里的 JSESSIONID 值；没有就返回 null。 */

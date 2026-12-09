@@ -94,6 +94,19 @@ class SilentRenewalTest {
         assertTrue("waited ${fake.time}ms", fake.time < 20_000)
     }
 
+    @Test fun loginPageThatAutoRedirectsIsNotPasswordNeeded() {
+        // 学校统一认证还有效时，登录页只是中间页，几秒后会自动跳回教务
+        val fake = Fake()
+        fake.onTick = {
+            if (fake.time >= 3_000 && fake.page == casLogin) {
+                fake.cookie = "JSESSIONID=auth; _WEU=2"
+                fake.page = wdkb
+            }
+        }
+        val outcome = fake.renewal { fake.page = casLogin }.run(30_000)
+        assertEquals(RenewOutcome.RENEWED, outcome)
+    }
+
     @Test fun returnedToJwappWithValidSessionMeansRenewed() {
         val fake = Fake()
         val outcome = fake.renewal { fake.page = wdkb }.run(20_000)

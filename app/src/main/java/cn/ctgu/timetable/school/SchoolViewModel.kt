@@ -581,16 +581,46 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
      * 于是自动回跳并下发新的 JSESSIONID —— 全程不需要用户再输密码。
      * 只有 CAS 登录态本身也过期（登录表单真的被渲染出来）时才会失败。
      */
-    private fun renewSessionSilently(ticket: Long, warmupUrl: String, timeoutMs: Long = 20_000): Boolean {
+    private fun renewSessionSilently(ticket: Long, warmupUrl: String, timeoutMs: Long = 30_000): Boolean {
         renewing = true
         return try {
-            renewSessionSilentlyInner(ticket, warmupUrl, timeoutMs)
+            var outcome = runRenewal(ticket, warmupUrl, timeoutMs)
+            if (outcome == RenewOutcome.NETWORK_ERROR) {
+                // 页面根本没加载出来（断网等），保留登录态，按网络错误处理
+                throw SchoolFailure("连接学校失败，请检查网络后重试。登录状态已保留。")
+            }
+            // 模块页不一定是 CAS 登记的回跳地址；用户点「打开教务登录」时用的是
+            // dbLogin 入口，实测能自动登录。模块页没成功时用同一个入口再试一次。
+            if (outcome != RenewOutcome.RENEWED && warmupUrl != CTGU_LOGIN_URL) {
+                android.util.Log.i("CTGU", "retry silent re-login via login entry")
+                outcome = runRenewal(ticket, CTGU_LOGIN_URL, timeoutMs)
+                if (outcome == RenewOutcome.NETWORK_ERROR) {
+                    throw SchoolFailure("连接学校失败，请检查网络后重试。登录状态已保留。")
+                }
+            }
+            when (outcome) {
+                RenewOutcome.RENEWED -> {
+                    android.util.Log.i("CTGU", "silent re-login ok")
+                    true
+                }
+                RenewOutcome.NEEDS_PASSWORD -> {
+                    // 只有真的渲染出登录表单，才说明统一身份认证也过期了
+                    android.util.Log.w("CTGU", "silent re-login needs password")
+                    false
+                }
+                RenewOutcome.NETWORK_ERROR -> false // 上面已经抛出，不会到这里
+                RenewOutcome.TIMEOUT -> {
+                    // 超时没有「会话已失效」的证据，不能因此把用户登出
+                    android.util.Log.w("CTGU", "silent re-login timed out")
+                    throw SchoolFailure("网络较慢，暂时无法确认登录状态，请稍后重试。登录状态已保留。")
+                }
+            }
         } finally {
             renewing = false
         }
     }
 
-    private fun renewSessionSilentlyInner(ticket: Long, warmupUrl: String, timeoutMs: Long): Boolean {
+    private fun runRenewal(ticket: Long, warmupUrl: String, timeoutMs: Long): RenewOutcome {
         val renewal = SilentRenewal(
             load = {
                 val generation = warmupGeneration.incrementAndGet()
@@ -609,26 +639,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             adoptCookie = { adoptLiveCookie(ticket) != null },
             checkAlive = { epoch.check(ticket) },
         )
-        return when (renewal.run(timeoutMs)) {
-            RenewOutcome.RENEWED -> {
-                android.util.Log.i("CTGU", "silent re-login ok")
-                true
-            }
-            RenewOutcome.NEEDS_PASSWORD -> {
-                // 只有真的渲染出登录表单，才说明统一身份认证也过期了
-                android.util.Log.w("CTGU", "silent re-login needs password")
-                false
-            }
-            RenewOutcome.NETWORK_ERROR -> {
-                // 页面根本没加载出来（断网等），保留登录态，按网络错误处理
-                throw SchoolFailure("连接学校失败，请检查网络后重试。登录状态已保留。")
-            }
-            RenewOutcome.TIMEOUT -> {
-                // 超时没有「会话已失效」的证据，不能因此把用户登出
-                android.util.Log.w("CTGU", "silent re-login timed out")
-                throw SchoolFailure("网络较慢，暂时无法确认登录状态，请稍后重试。登录状态已保留。")
-            }
-        }
+        return renewal.run(timeoutMs)
     }
 
     /** 遇到安全校验失败时：重挂对应模块的隐藏网页预热，最多重试两次。 */
@@ -1014,10 +1025,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private fun handleFailure(ticket: Long, e: Exception) {
         android.util.Log.w("CTGU", "failure ${e.javaClass.simpleName}: ${e.message}")
         if (e is SchoolSessionExpired) {
-            session = null
-            runCatching { vault.clear() }
-            publish(ticket) { it.copy(busy = false, signedIn = false, vaultProblem = false,
-                status = "登录已失效，请重新登录教务。", error = "登录已失效，请重新登录。") }
+            // 不自动退出：静默续期已经尝试过，仍失败时保留本地课表与登录信息，
+            // 弹窗让用户决定是否重新登录。这样网络抖动 / 学校临时返回登录页
+            // 不会把用户直接踢回登录界面，本地课表也一直可用。
+            val message = "教务登录已过期，请重新登录。本地课表仍可使用。"
+            approve(ticket, message)
+            publish(ticket) {
+                it.copy(busy = false, error = message, status = "登录已过期，本地课表可用。",
+                    gradesLoading = false, examsLoading = false, freeRoomsLoading = false)
+            }
             return
         }
         val message = if (e is SchoolFailure) e.message ?: "操作失败，请重试。"
