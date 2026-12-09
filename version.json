@@ -1,11 +1,11 @@
 {
-  "versionCode": 28,
-  "versionName": "1.2.8",
+  "versionCode": 29,
+  "versionName": "1.2.9",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 修复清空后同步不恢复的问题\n2. 已完成考试归入独立分组，未完成排最上面\n3. 保留雨课堂最近一周的考试条目",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.8/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.8/ctgu-timetable-latest.apk",
+  "changelog": "1. 修复最近一周考试里的测验被误判为已完成\n2. 未完成的考试现在排在作业清单最上面\n3. 已完成考试继续归入独立分组",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.9/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.9/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

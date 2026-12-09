@@ -34,9 +34,8 @@ internal class YuketangApi {
         if (courses.isEmpty()) return SyncResult(emptyList(), emptySet())
         val pool = Executors.newFixedThreadPool(4)
         return try {
-            val completedQuizIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             val tasks = courses.map { course ->
-                pool.submit(Callable { courseTodos(cookie, course, now, completedQuizIds) })
+                pool.submit(Callable { courseTodos(cookie, course, now) })
             }
             val items = mutableListOf<HomeworkItem>()
             val failed = mutableSetOf<Long>()
@@ -63,7 +62,6 @@ internal class YuketangApi {
                 cookie = cookie,
                 now = now,
                 courseNames = courses.associate { it.classroomId to it.courseName },
-                completedQuizIds = completedQuizIds,
                 existingIds = existingIds,
                 existingTitles = existingTitles,
             )
@@ -105,12 +103,7 @@ internal class YuketangApi {
         return data.get("result")?.takeIf { it.isJsonArray }?.asJsonArray ?: com.google.gson.JsonArray()
     }
 
-    private fun courseTodos(
-        cookie: String,
-        course: Course,
-        now: Long,
-        completedQuizIds: MutableSet<String>,
-    ): List<HomeworkItem> {
+    private fun courseTodos(cookie: String, course: Course, now: Long): List<HomeworkItem> {
         val array = todoItems(cookie, course)
         val result = mutableListOf<HomeworkItem>()
         data class Candidate(val item: HomeworkItem, val examId: String, val type: Long)
@@ -125,9 +118,6 @@ internal class YuketangApi {
             val deadline = obj.long("score_deadline_ts")?.takeIf { it > 0 }
 
             if (type == 9L) {
-                // 所有测验结果都记下 id，供「最近一周考试」判断是否已完成
-                val quizId = Regex("/v/quiz/quiz_result/(\\d+)").find(link)?.groupValues?.getOrNull(1)
-                if (quizId != null) completedQuizIds += "quiz:$quizId"
                 if (YuketangExamRules.isExamName(title)) {
                     result += HomeworkItem(
                         id = "ykt|${course.classroomId}|$leaf|exam",
@@ -213,7 +203,6 @@ internal class YuketangApi {
         cookie: String,
         now: Long,
         courseNames: Map<Long, String>,
-        completedQuizIds: Set<String>,
         existingIds: Set<String>,
         existingTitles: Set<String>,
     ): List<HomeworkItem> {
@@ -240,19 +229,17 @@ internal class YuketangApi {
             if ("$source|${title.take(160)}" in existingTitles) return@forEach
             val start = (obj.double("start_time") ?: 0.0).takeIf { it > 0 }?.let { (it * 1000).toLong() }
             val end = (obj.double("end_time") ?: 0.0).takeIf { it > 0 }?.let { (it * 1000).toLong() }
-            val completed = type == "quiz" && "quiz:$id" in completedQuizIds
+            // 「最近一周的考试」接口返回的就是还没完成的考试/测验；
+            // 不要因为待办里出现过 quiz_result 链接就当成已完成。
             val status = YuketangExamRules.examStatus(
-                completed = completed,
+                completed = false,
                 expired = end != null && end <= now,
                 startMillis = start,
                 deadlineMillis = end,
                 now = now,
             )
-            val url = when {
-                type == "quiz" && completed -> "$base/v/quiz/quiz_result/$id/"
-                type == "quiz" -> "$base/v/quiz/quiz_info/$id"
-                else -> "$base/v/index/course/normalcourse/examcover/$classroomId/$id"
-            }
+            val url = if (type == "quiz") "$base/v/quiz/quiz_info/$id"
+            else "$base/v/index/course/normalcourse/examcover/$classroomId/$id"
             out += HomeworkItem(
                 id = itemId,
                 title = title.take(160),
