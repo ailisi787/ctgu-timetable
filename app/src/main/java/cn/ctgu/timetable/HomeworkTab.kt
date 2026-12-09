@@ -238,7 +238,14 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里；
                 // 用户手动删除过的 id 不再恢复。
                 val incoming = sync.items
-                val blocked = store.deletedIds()
+                // 列表是空的（用户点过「清空」）时，同步要能重新拉回来，
+                // 不能被之前的「已删除」记录一直挡住。
+                val blocked = if (items.isEmpty()) {
+                    store.clearDeleted()
+                    emptySet()
+                } else {
+                    store.deletedIds()
+                }
                 val fresh = incoming.filterNot { it.id in blocked }
                 // 没取到的课程保留上一次的条目，不要因为一门课失败把它的作业清掉
                 val failedPrefixes = sync.failedCourseIds.map { "ykt|$it|" }
@@ -610,9 +617,11 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
-                            store.markDeleted(items.map { it.id })
+                            // 清空只是清本机显示，不把条目永久拉黑；下次同步会重新拉取
+                            store.clearDeleted()
                             items = emptyList()
                             store.save(items)
+                            syncNote = "已清空，点「同步」可重新拉取"
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
@@ -649,29 +658,58 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 // 未完成的放最上面：未截止的作业和即将开始的考试在前，已完成/已结束的排到最后
                 val displayItems = remember(items, nowTick) {
                     items.sortedWith(
-                        compareBy<HomeworkItem> { item ->
-                            (item.exam && (item.statusText == "已完成" || item.statusText == "已结束")) ||
-                                (item.deadlineMillis != null && item.deadlineMillis <= nowTick)
-                        }.thenBy { it.deadlineMillis ?: Long.MAX_VALUE }
+                        compareBy<HomeworkItem> { isFinishedHomework(it, nowTick) }
+                            .thenBy { it.deadlineMillis ?: Long.MAX_VALUE }
                             .thenBy { it.title }
                     )
                 }
+                val unfinished = displayItems.filterNot { isFinishedHomework(it, nowTick) }
+                val finished = displayItems.filter { isFinishedHomework(it, nowTick) }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(displayItems.size, key = { idx -> displayItems[idx].id }) { idx ->
+                    items(unfinished.size, key = { idx -> unfinished[idx].id }) { idx ->
                         HomeworkCard(
-                            item = displayItems[idx],
+                            item = unfinished[idx],
                             now = nowTick,
                             onOpen = {
                                 runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(displayItems[idx].url)))
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(unfinished[idx].url)))
                                 }
                             },
-                            onDelete = { pendingDelete = displayItems[idx] },
+                            onDelete = { pendingDelete = unfinished[idx] },
                         )
+                    }
+                    if (finished.isNotEmpty()) {
+                        item(key = "finished_header") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "已完成 / 已结束",
+                                    fontSize = 11.sp,
+                                    letterSpacing = 1.sp,
+                                    color = palette.textMuted,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text("${finished.size} 项", fontSize = 11.sp, color = palette.textMuted)
+                            }
+                        }
+                        items(finished.size, key = { idx -> finished[idx].id }) { idx ->
+                            HomeworkCard(
+                                item = finished[idx],
+                                now = nowTick,
+                                onOpen = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(finished[idx].url)))
+                                    }
+                                },
+                                onDelete = { pendingDelete = finished[idx] },
+                            )
+                        }
                     }
                     item(key = "bottom") { Spacer(Modifier.height(16.dp)) }
                 }
@@ -679,6 +717,13 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
         }
     }
 
+}
+
+private fun isFinishedHomework(item: HomeworkItem, now: Long): Boolean {
+    if (item.exam) {
+        item.statusText?.let { return it == "已完成" || it == "已结束" }
+    }
+    return item.deadlineMillis != null && item.deadlineMillis <= now
 }
 
 @Composable

@@ -80,6 +80,11 @@ internal class HomeworkStore(context: Context) {
         prefs.edit().putStringSet(KEY_DELETED, merged.toSet()).apply()
     }
 
+    /** 清空 / 恢复时把「已删除」记录一起清掉，下一次同步才能重新拉回来。 */
+    fun clearDeleted() {
+        prefs.edit().remove(KEY_DELETED).apply()
+    }
+
     private companion object {
         const val KEY_ITEMS = "items_v1"
         const val KEY_LAST_PAGE = "last_page"
