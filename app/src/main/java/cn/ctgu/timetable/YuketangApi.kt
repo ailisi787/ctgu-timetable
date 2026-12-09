@@ -34,8 +34,9 @@ internal class YuketangApi {
         if (courses.isEmpty()) return SyncResult(emptyList(), emptySet())
         val pool = Executors.newFixedThreadPool(4)
         return try {
+            val completedQuizIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             val tasks = courses.map { course ->
-                pool.submit(Callable { courseTodos(cookie, course, now) })
+                pool.submit(Callable { courseTodos(cookie, course, now, completedQuizIds) })
             }
             val items = mutableListOf<HomeworkItem>()
             val failed = mutableSetOf<Long>()
@@ -54,6 +55,18 @@ internal class YuketangApi {
             if (items.isEmpty() && failed.size == courses.size) {
                 throw IllegalStateException("所有课程都没有同步成功，请稍后重试")
             }
+            // 雨课堂「最近一周的考试」里有些条目不在待办列表里（比如实验报告测验），
+            // 这里补上；已完成/已结束的会被排到清单最后。
+            val existingIds = items.mapTo(HashSet()) { it.id }
+            val existingTitles = items.mapTo(HashSet()) { "${it.source}|${it.title}" }
+            items += upcomingExams(
+                cookie = cookie,
+                now = now,
+                courseNames = courses.associate { it.classroomId to it.courseName },
+                completedQuizIds = completedQuizIds,
+                existingIds = existingIds,
+                existingTitles = existingTitles,
+            )
             SyncResult(items, failed)
         } finally {
             pool.shutdownNow()
@@ -92,7 +105,12 @@ internal class YuketangApi {
         return data.get("result")?.takeIf { it.isJsonArray }?.asJsonArray ?: com.google.gson.JsonArray()
     }
 
-    private fun courseTodos(cookie: String, course: Course, now: Long): List<HomeworkItem> {
+    private fun courseTodos(
+        cookie: String,
+        course: Course,
+        now: Long,
+        completedQuizIds: MutableSet<String>,
+    ): List<HomeworkItem> {
         val array = todoItems(cookie, course)
         val result = mutableListOf<HomeworkItem>()
         data class Candidate(val item: HomeworkItem, val examId: String, val type: Long)
@@ -106,9 +124,11 @@ internal class YuketangApi {
             val link = obj.string("link_url").orEmpty()
             val deadline = obj.long("score_deadline_ts")?.takeIf { it > 0 }
 
-            // 雨课堂考试 / 测验全部并入作业清单：已完成的也保留，显示状态和得分。
-            if ((type == 5L || type == 9L) && YuketangExamRules.isExamName(title)) {
-                if (type == 9L) {
+            if (type == 9L) {
+                // 所有测验结果都记下 id，供「最近一周考试」判断是否已完成
+                val quizId = Regex("/v/quiz/quiz_result/(\\d+)").find(link)?.groupValues?.getOrNull(1)
+                if (quizId != null) completedQuizIds += "quiz:$quizId"
+                if (YuketangExamRules.isExamName(title)) {
                     result += HomeworkItem(
                         id = "ykt|${course.classroomId}|$leaf|exam",
                         title = title.take(160),
@@ -120,32 +140,36 @@ internal class YuketangApi {
                         exam = true,
                         statusText = "已完成",
                     )
-                } else {
-                    val examId = obj.string("leaf_type_id").orEmpty()
-                    val cover = if (examId.isNotBlank()) examCover(cookie, course.classroomId, examId) else null
-                    val completed = cover?.status != null && cover.status >= 2
-                    val status = YuketangExamRules.examStatus(
-                        completed = completed,
-                        expired = obj.boolean("is_expired") == true,
-                        startMillis = cover?.startTime,
-                        deadlineMillis = deadline,
-                        now = now,
-                    )
-                    result += HomeworkItem(
-                        id = "ykt|${course.classroomId}|$leaf|exam",
-                        title = title.take(160),
-                        source = course.courseName.take(60),
-                        deadlineText = obj.string("score_deadline") ?: "",
-                        deadlineMillis = deadline,
-                        url = link.ifBlank {
-                            "$base/v/index/course/normalcourse/examcover/${course.classroomId}/$examId"
-                        },
-                        importedAt = now,
-                        exam = true,
-                        statusText = status,
-                        score = cover?.score,
-                    )
                 }
+                return@forEach
+            }
+
+            // 雨课堂考试 / 测验全部并入作业清单：已完成的也保留，显示状态和得分。
+            if (type == 5L && YuketangExamRules.isExamName(title)) {
+                val examId = obj.string("leaf_type_id").orEmpty()
+                val cover = if (examId.isNotBlank()) examCover(cookie, course.classroomId, examId) else null
+                val completed = cover?.status != null && cover.status >= 2
+                val status = YuketangExamRules.examStatus(
+                    completed = completed,
+                    expired = obj.boolean("is_expired") == true,
+                    startMillis = cover?.startTime,
+                    deadlineMillis = deadline,
+                    now = now,
+                )
+                result += HomeworkItem(
+                    id = "ykt|${course.classroomId}|$leaf|exam",
+                    title = title.take(160),
+                    source = course.courseName.take(60),
+                    deadlineText = obj.string("score_deadline") ?: "",
+                    deadlineMillis = deadline,
+                    url = link.ifBlank {
+                        "$base/v/index/course/normalcourse/examcover/${course.classroomId}/$examId"
+                    },
+                    importedAt = now,
+                    exam = true,
+                    statusText = status,
+                    score = cover?.score,
+                )
                 return@forEach
             }
 
@@ -180,6 +204,74 @@ internal class YuketangApi {
         }
         return result
     }
+
+    /**
+     * 雨课堂「最近一周的考试」：有些条目不在课程待办里（比如实验报告测验），
+     * 这里全部补进作业清单，已完成/已结束的由列表排到最后。
+     */
+    private fun upcomingExams(
+        cookie: String,
+        now: Long,
+        courseNames: Map<Long, String>,
+        completedQuizIds: Set<String>,
+        existingIds: Set<String>,
+        existingTitles: Set<String>,
+    ): List<HomeworkItem> {
+        val body = try {
+            get(cookie, "/v/rain_exam/get_upcoming_exam/")
+        } catch (e: SessionExpired) {
+            throw e
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull() ?: return emptyList()
+        val data = root.get("data")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        val out = mutableListOf<HomeworkItem>()
+        data.forEach { element ->
+            val obj = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val type = obj.string("type").orEmpty()
+            if (type != "exam" && type != "quiz") return@forEach
+            val id = obj.long("id") ?: return@forEach
+            val title = obj.string("title")?.trim()?.takeIf { it.isNotBlank() } ?: return@forEach
+            val classroomId = obj.long("classroom_id") ?: 0
+            val itemId = "ykt|$classroomId|$id|exam"
+            if (itemId in existingIds) return@forEach
+            val source = (courseNames[classroomId] ?: obj.string("classroom_name") ?: "雨课堂").take(60)
+            if ("$source|${title.take(160)}" in existingTitles) return@forEach
+            val start = (obj.double("start_time") ?: 0.0).takeIf { it > 0 }?.let { (it * 1000).toLong() }
+            val end = (obj.double("end_time") ?: 0.0).takeIf { it > 0 }?.let { (it * 1000).toLong() }
+            val completed = type == "quiz" && "quiz:$id" in completedQuizIds
+            val status = YuketangExamRules.examStatus(
+                completed = completed,
+                expired = end != null && end <= now,
+                startMillis = start,
+                deadlineMillis = end,
+                now = now,
+            )
+            val url = when {
+                type == "quiz" && completed -> "$base/v/quiz/quiz_result/$id/"
+                type == "quiz" -> "$base/v/quiz/quiz_info/$id"
+                else -> "$base/v/index/course/normalcourse/examcover/$classroomId/$id"
+            }
+            out += HomeworkItem(
+                id = itemId,
+                title = title.take(160),
+                source = source,
+                deadlineText = end?.let(::formatExamDeadline) ?: "",
+                deadlineMillis = end,
+                url = url,
+                importedAt = now,
+                exam = true,
+                statusText = status,
+            )
+        }
+        return out
+    }
+
+    private fun formatExamDeadline(millis: Long): String =
+        java.time.Instant.ofEpochMilli(millis)
+            .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
 
     private data class ExamCoverInfo(val status: Int?, val score: Double?, val startTime: Long?)
 
@@ -256,7 +348,7 @@ internal class YuketangApi {
 
 /** 雨课堂考试 / 测验的识别与状态规则。 */
 internal object YuketangExamRules {
-    private val EXAM_KEYWORDS = listOf("考试", "测试", "测验", "期中", "期末", "补考", "重修")
+    private val EXAM_KEYWORDS = listOf("考试", "测试", "测验", "期中", "期末", "补考", "重修", "考核")
 
     fun isExamName(title: String): Boolean = EXAM_KEYWORDS.any { title.contains(it) }
 
