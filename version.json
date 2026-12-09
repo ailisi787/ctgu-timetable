@@ -1,11 +1,11 @@
 {
-  "versionCode": 24,
-  "versionName": "1.2.4",
+  "versionCode": 25,
+  "versionName": "1.2.5",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 新发布但截止日期较远的未完成作业也会同步出来\n2. 按作业详情判断是否已完成，已完成的不再显示\n3. 单门课程失败不再拖累整份作业清单",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.4/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.4/ctgu-timetable-latest.apk",
+  "changelog": "1. 考试页新增雨课堂考试与成绩\n2. 教务考试与雨课堂考试同页展示\n3. 雨课堂未登录时可直接跳转登录",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.5/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.5/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

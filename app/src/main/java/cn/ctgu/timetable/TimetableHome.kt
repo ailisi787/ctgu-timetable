@@ -385,6 +385,7 @@ private fun SignedInWorkspace(
                                                 error = state.examsError,
                                                 semesterLabel = semester?.label.orEmpty(),
                                                 onRefresh = { model.loadExamTasks(force = true) },
+                                                onOpenHomework = { activeTabName = AppTab.HOMEWORK.name },
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
