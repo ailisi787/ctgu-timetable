@@ -1,11 +1,11 @@
 {
-  "versionCode": 23,
-  "versionName": "1.2.3",
+  "versionCode": 24,
+  "versionName": "1.2.4",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 会话过期不再强制退出，保留本地课表并提示重新登录\n2. 静默续期留足 8 秒自动回跳时间，慢网不误判\n3. 模块页续期失败时改用登录入口再试一次",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.3/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.3/ctgu-timetable-latest.apk",
+  "changelog": "1. 新发布但截止日期较远的未完成作业也会同步出来\n2. 按作业详情判断是否已完成，已完成的不再显示\n3. 单门课程失败不再拖累整份作业清单",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.4/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.4/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

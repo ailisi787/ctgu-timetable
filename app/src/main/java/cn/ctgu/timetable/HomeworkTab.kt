@@ -233,21 +233,30 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { api.syncAll() } }
             syncing = false
-            result.onSuccess { incoming ->
+            result.onSuccess { sync ->
                 // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里；
                 // 用户手动删除过的 id 不再恢复。
+                val incoming = sync.items
                 val blocked = store.deletedIds()
                 val fresh = incoming.filterNot { it.id in blocked }
-                val kept = items.filter { !it.id.startsWith("ykt|") }
+                // 没取到的课程保留上一次的条目，不要因为一门课失败把它的作业清掉
+                val failedPrefixes = sync.failedCourseIds.map { "ykt|$it|" }
+                val oldForFailed = items.filter { item ->
+                    failedPrefixes.any { item.id.startsWith(it) }
+                }
+                val kept = items.filter { !it.id.startsWith("ykt|") } + oldForFailed
                 val merged = store.merge(kept, fresh)
                 items = merged
                 store.save(merged)
                 val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
                     .format(java.util.Date())
-                syncNote = if (incoming.isEmpty()) {
-                    "暂无带截止时间的作业 · $time"
-                } else {
-                    "已同步 ${incoming.size} 项作业 · $time"
+                syncNote = when {
+                    sync.failedCourseIds.isNotEmpty() && incoming.isEmpty() ->
+                        "同步完成，但有 ${sync.failedCourseIds.size} 门课程获取失败，请稍后重试 · $time"
+                    incoming.isEmpty() -> "暂无未完成作业 · $time"
+                    sync.failedCourseIds.isNotEmpty() ->
+                        "已同步 ${incoming.size} 项未完成作业（${sync.failedCourseIds.size} 门课程获取失败）· $time"
+                    else -> "已同步 ${incoming.size} 项未完成作业 · $time"
                 }
             }.onFailure { e ->
                 syncNote = when (e) {
@@ -620,7 +629,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         Text("还没有作业数据", fontSize = 16.sp, color = palette.textPrimary, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "在「打开雨课堂」里扫码登录一次后，App 会自动同步所有课程的作业（带截止时间的才会收录），也可以点「粘贴导入」从浏览器复制作业页文字。",
+                            "在「打开雨课堂」里扫码登录一次后，App 会自动同步所有课程的未完成作业（有截止时间的才会收录），也可以点「粘贴导入」从浏览器复制作业页文字。",
                             fontSize = 12.sp,
                             lineHeight = 19.sp,
                             color = palette.textMuted,
