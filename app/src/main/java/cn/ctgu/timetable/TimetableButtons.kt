@@ -1,5 +1,6 @@
 package cn.ctgu.timetable
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,8 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -19,6 +22,46 @@ internal fun HeaderButton(label: String, enabled: Boolean = true, onClick: () ->
         shape = RoundedCornerShape(9.dp), color = background,
         contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f)) {
         Box(contentAlignment = Alignment.Center) { Text(label, fontSize = if (label == "＋") 20.sp else 11.sp, maxLines = 1) }
+    }
+}
+
+/** 顶栏的轻量图标按钮：无底色，只有图标和点击涟漪。 */
+@Composable
+internal fun HeaderIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean = true,
+    tint: Color = LocalAppPalette.current.textSecondary,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier.size(38.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(21.dp),
+            tint = tint.copy(alpha = if (enabled) 1f else 0.35f),
+        )
+    }
+}
+
+/** 顶栏的新建按钮：陶土色实心圆 + 白色加号。 */
+@Composable
+internal fun HeaderAddButton(enabled: Boolean, onClick: () -> Unit) {
+    val palette = LocalAppPalette.current
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(34.dp),
+        shape = CircleShape,
+        color = palette.accent,
+        contentColor = Color.White,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(AppIcons.Add, contentDescription = "新建安排", modifier = Modifier.size(19.dp))
+        }
     }
 }
 

@@ -1,11 +1,11 @@
 {
-  "versionCode": 30,
-  "versionName": "1.2.10",
+  "versionCode": 31,
+  "versionName": "1.2.11",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 雨课堂作业/考试支持后台定期自动同步\n2. 教务会话后台保活，登录页自动勾选记住我\n3. 静默续期等待时间放宽，减少误判",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.10/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.10/ctgu-timetable-latest.apk",
+  "changelog": "1. 课表页顶栏改为图标按钮，标题不再被挤出去\n2. 新建按钮改为陶土色圆形，同步/设置更简洁\n3. 其余与 1.2.10 相同",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.11/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.11/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

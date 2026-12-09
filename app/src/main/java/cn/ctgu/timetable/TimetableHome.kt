@@ -814,6 +814,7 @@ private fun TimetableTabContent(
             ) {
                 Column(
                     Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
                         .clickable(enabled = preview != null, onClick = onChooseWeek)
                         .padding(vertical = 2.dp, horizontal = 4.dp),
@@ -828,24 +829,50 @@ private fun TimetableTabContent(
                         fontWeight = FontWeight.Normal,
                         color = palette.textPrimary,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                if (state.viewingCurrent) HeaderButton("＋", enabled = semester != null && !state.busy, onClick = onAddCourse)
-                if (state.viewingCurrent) HeaderButton("同步", enabled = !state.busy && !state.storageProblem) {
-                    model.readCurrent()
-                }
-                Box {
-                    HeaderButton("设置", onClick = onOpenSettings)
-                    if (hasAvailableUpdate) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 2.dp, end = 2.dp)
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(palette.danger),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.viewingCurrent) {
+                        HeaderAddButton(enabled = semester != null && !state.busy) { onAddCourse() }
+                    }
+                    if (state.viewingCurrent) {
+                        if (state.busy) {
+                            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    Modifier.size(18.dp),
+                                    color = palette.accent,
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                        } else {
+                            HeaderIconAction(
+                                icon = AppIcons.Sync,
+                                contentDescription = "同步课表",
+                                enabled = !state.storageProblem,
+                                onClick = { model.readCurrent() },
+                            )
+                        }
+                    }
+                    Box {
+                        HeaderIconAction(
+                            icon = AppIcons.Settings,
+                            contentDescription = "设置",
+                            onClick = onOpenSettings,
                         )
+                        if (hasAvailableUpdate) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.danger),
+                            )
+                        }
                     }
                 }
             }
