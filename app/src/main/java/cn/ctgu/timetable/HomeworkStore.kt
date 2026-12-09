@@ -17,6 +17,11 @@ data class HomeworkItem(
     val deadlineMillis: Long?,
     val url: String,
     val importedAt: Long,
+    /** 雨课堂考试 / 测验条目，和作业放在同一个清单里。 */
+    val exam: Boolean = false,
+    /** 考试状态：未开始 / 进行中 / 已结束 / 已完成。 */
+    val statusText: String? = null,
+    val score: Double? = null,
 )
 
 /**
@@ -44,7 +49,10 @@ internal class HomeworkStore(context: Context) {
         existing.forEach { byKey[keyOf(it)] = it }
         incoming.forEach { byKey[keyOf(it)] = it }
         return byKey.values.sortedWith(
-            compareBy<HomeworkItem> { it.deadlineMillis ?: Long.MAX_VALUE }.thenBy { it.title }
+            // 已完成的考试排到最后；其余按截止时间，未完成的作业和即将开始的考试优先
+            compareBy<HomeworkItem> { it.exam && (it.statusText == "已完成" || it.statusText == "已结束") }
+                .thenBy { it.deadlineMillis ?: Long.MAX_VALUE }
+                .thenBy { it.title }
         )
     }
 

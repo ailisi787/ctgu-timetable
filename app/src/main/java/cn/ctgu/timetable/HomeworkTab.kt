@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -253,10 +254,10 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 syncNote = when {
                     sync.failedCourseIds.isNotEmpty() && incoming.isEmpty() ->
                         "同步完成，但有 ${sync.failedCourseIds.size} 门课程获取失败，请稍后重试 · $time"
-                    incoming.isEmpty() -> "暂无未完成作业 · $time"
+                    incoming.isEmpty() -> "暂无作业或考试 · $time"
                     sync.failedCourseIds.isNotEmpty() ->
-                        "已同步 ${incoming.size} 项未完成作业（${sync.failedCourseIds.size} 门课程获取失败）· $time"
-                    else -> "已同步 ${incoming.size} 项未完成作业 · $time"
+                        "已同步 ${incoming.size} 项作业/考试（${sync.failedCourseIds.size} 门课程获取失败）· $time"
+                    else -> "已同步 ${incoming.size} 项作业/考试 · $time"
                 }
             }.onFailure { e ->
                 syncNote = when (e) {
@@ -553,8 +554,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     when {
                         syncing -> "长江雨课堂 · 正在同步全部课程…"
                         syncNote != null -> "长江雨课堂 · $syncNote"
-                        items.isEmpty() -> "长江雨课堂 · 还没有作业"
-                        else -> "长江雨课堂 · ${items.size} 项"
+                        items.isEmpty() -> "长江雨课堂 · 还没有作业或考试"
+                        else -> "长江雨课堂 · ${items.size} 项作业/考试"
                     },
                     fontSize = 12.sp,
                     color = palette.textMuted,
@@ -629,7 +630,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         Text("还没有作业数据", fontSize = 16.sp, color = palette.textPrimary, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "在「打开雨课堂」里扫码登录一次后，App 会自动同步所有课程的未完成作业（有截止时间的才会收录），也可以点「粘贴导入」从浏览器复制作业页文字。",
+                            "在「打开雨课堂」里扫码登录一次后，App 会自动同步所有课程的未完成作业和雨课堂考试，也可以点「粘贴导入」从浏览器复制作业页文字。",
                             fontSize = 12.sp,
                             lineHeight = 19.sp,
                             color = palette.textMuted,
@@ -645,21 +646,31 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 }
             }
             else -> {
+                // 未完成的放最上面：未截止的作业和即将开始的考试在前，已完成/已结束的排到最后
+                val displayItems = remember(items, nowTick) {
+                    items.sortedWith(
+                        compareBy<HomeworkItem> { item ->
+                            (item.exam && (item.statusText == "已完成" || item.statusText == "已结束")) ||
+                                (item.deadlineMillis != null && item.deadlineMillis <= nowTick)
+                        }.thenBy { it.deadlineMillis ?: Long.MAX_VALUE }
+                            .thenBy { it.title }
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(items.size, key = { idx -> items[idx].id }) { idx ->
+                    items(displayItems.size, key = { idx -> displayItems[idx].id }) { idx ->
                         HomeworkCard(
-                            item = items[idx],
+                            item = displayItems[idx],
                             now = nowTick,
                             onOpen = {
                                 runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(items[idx].url)))
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(displayItems[idx].url)))
                                 }
                             },
-                            onDelete = { pendingDelete = items[idx] },
+                            onDelete = { pendingDelete = displayItems[idx] },
                         )
                     }
                     item(key = "bottom") { Spacer(Modifier.height(16.dp)) }
@@ -674,9 +685,12 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
 private fun HomeworkCard(item: HomeworkItem, now: Long, onOpen: () -> Unit, onDelete: () -> Unit) {
     val palette = LocalAppPalette.current
     val countdown = HomeworkParser.countdownText(item.deadlineMillis, now)
-    val ended = item.deadlineMillis != null && item.deadlineMillis <= now
+    val examFinished = item.exam && (item.statusText == "已完成" || item.statusText == "已结束")
+    val ended = if (item.exam) examFinished else (item.deadlineMillis != null && item.deadlineMillis <= now)
     val urgent = !ended && item.deadlineMillis != null &&
         item.deadlineMillis - now <= 24 * 60 * 60 * 1000
+    val badgeText = if (item.exam) item.statusText ?: countdown else countdown
+    val badgeActive = !ended && (if (item.exam) item.statusText == "进行中" || item.statusText == "未开始" else urgent)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -689,6 +703,21 @@ private fun HomeworkCard(item: HomeworkItem, now: Long, onOpen: () -> Unit, onDe
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.exam) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = palette.accentSoft,
+                    ) {
+                        Text(
+                            "考试",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.accent,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
                     item.title,
                     fontSize = 14.sp,
@@ -702,17 +731,18 @@ private fun HomeworkCard(item: HomeworkItem, now: Long, onOpen: () -> Unit, onDe
                     shape = RoundedCornerShape(8.dp),
                     color = when {
                         ended -> palette.bgElevated
-                        urgent -> palette.accent
+                        badgeActive && urgent -> palette.accent
+                        badgeActive && item.exam -> palette.accent
                         else -> palette.accentSoft
                     },
                 ) {
                     Text(
-                        countdown,
+                        badgeText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
                             ended -> palette.textMuted
-                            urgent -> Color.White
+                            badgeActive && (urgent || item.exam) -> Color.White
                             else -> palette.accent
                         },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -722,6 +752,10 @@ private fun HomeworkCard(item: HomeworkItem, now: Long, onOpen: () -> Unit, onDe
             Spacer(Modifier.height(6.dp))
             val meta = buildString {
                 if (item.source.isNotBlank()) append(item.source)
+                item.score?.let {
+                    if (isNotEmpty()) append(" · ")
+                    append("得分 ${formatHomeworkScore(it)}")
+                }
                 if (item.deadlineText.isNotBlank()) {
                     if (isNotEmpty()) append(" · ")
                     append("截止 ${item.deadlineText}")
@@ -733,6 +767,10 @@ private fun HomeworkCard(item: HomeworkItem, now: Long, onOpen: () -> Unit, onDe
         }
     }
 }
+
+private fun formatHomeworkScore(score: Double): String =
+    if (score % 1.0 == 0.0) score.toInt().toString()
+    else String.format(java.util.Locale.US, "%.1f", score)
 
 private val PASTE_DEADLINE = Regex(
     "(20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}(?:\\s+\\d{1,2}:\\d{2})?)|(\\d{1,2}月\\d{1,2}日(?:\\s*\\d{1,2}:\\d{2})?)|((?:今天|明天|后天)(?:\\s*\\d{1,2}:\\d{2})?)"
