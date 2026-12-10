@@ -49,6 +49,7 @@ internal fun ExamsTab(
     error: String?,
     semesterLabel: String,
     onRefresh: () -> Unit,
+    onRelogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAppPalette.current
@@ -107,6 +108,16 @@ internal fun ExamsTab(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !loading) { onRefresh() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Text(
+                    "重新登录",
+                    color = palette.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = !loading) { onRelogin() }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }

@@ -385,6 +385,7 @@ private fun SignedInWorkspace(
                                                 error = state.examsError,
                                                 semesterLabel = semester?.label.orEmpty(),
                                                 onRefresh = { model.loadExamTasks(force = true) },
+                                                onRelogin = { model.relogin() },
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
@@ -708,7 +709,7 @@ private fun SignedInWorkspace(
                                     onClick = {
                                         syncResult = null
                                         model.dismissSyncNotice()
-                                        model.logout()
+                                        model.relogin()
                                     },
                                     modifier = Modifier.weight(1f),
                                 ) { Text("重新登录", color = palette.accent) }
@@ -1140,6 +1141,14 @@ private fun LoginPage(
     val palette = LocalAppPalette.current
     val state = model.state
     var webOpen by rememberSaveable { mutableStateOf(false) }
+
+    // 从「重新登录」进来时直接打开教务网页，CAS 通常会自动回填登录态
+    LaunchedEffect(state.openLoginWeb) {
+        if (state.openLoginWeb) {
+            webOpen = true
+            model.consumeOpenLoginWeb()
+        }
+    }
 
     if (webOpen) {
         WebLoginScreen(model, onBack = { webOpen = false })

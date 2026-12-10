@@ -52,6 +52,8 @@ data class SchoolUiState(
     val termPrompt: TermStartPrompt? = null,
     val warmupTick: Long = 0,
     val warmupUrl: String? = null,
+    /** 用户点「重新登录」后，登录页自动打开教务网页，省一步点击。 */
+    val openLoginWeb: Boolean = false,
     val gradeReport: GradeReport? = null,
     val gradesLoading: Boolean = false,
     val gradesError: String? = null,
@@ -181,9 +183,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 会话失效后重新走网页登录。 */
+    /** 会话失效后重新走网页登录：直接打开登录网页，CAS 会自动回填登录态。 */
     fun relogin() {
+        state = state.copy(openLoginWeb = true)
         logout()
+    }
+
+    fun consumeOpenLoginWeb() {
+        if (state.openLoginWeb) state = state.copy(openLoginWeb = false)
     }
 
     fun logout() {
@@ -642,6 +649,27 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         return renewal.run(timeoutMs)
     }
 
+    /**
+     * 等待隐藏预热页真正加载完成，而不是盲等固定秒数。
+     * 之前固定 sleep 4 秒，校园网慢时页面还没跑完 WAF 脚本就去重试，
+     * 会一直 401/403，最后被误报成「登录已过期」。
+     */
+    private fun waitForWarmup(ticket: Long, timeoutMs: Long = 9_000): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            epoch.check(ticket)
+            if (warmupPageError != null) return false
+            val page = warmupPageUrl
+            if (page != null && SilentRenewal.isJwappPage(page)) {
+                // 页面刚 finish，WAF 的 _WEU 可能还要等页面脚本跑一下
+                Thread.sleep(1_200)
+                return true
+            }
+            Thread.sleep(250)
+        }
+        return false
+    }
+
     /** 遇到安全校验失败时：重挂对应模块的隐藏网页预热，最多重试两次。 */
     private fun <T> retryAfterWarmup(ticket: Long, warmupUrl: String, block: (CtguSession) -> T): T {
         // 一次请求最多触发一次静默重登，避免登录态真的失效时反复等待
@@ -666,7 +694,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             publish(ticket) { ui ->
                 if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
             }
-            Thread.sleep(4_000)
+            waitForWarmup(ticket)
             epoch.check(ticket)
             try {
                 return attempt()
@@ -680,29 +708,32 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             publish(ticket) { ui ->
                 if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
             }
-            Thread.sleep(4_500)
+            waitForWarmup(ticket)
             epoch.check(ticket)
             try {
                 return attempt()
             } catch (retry: Exception) {
                 if (!isSecurityFailure(retry)) throw retry
             }
-            // 第三次：用门户页走一遍 CAS 单点登录，通常能自动换到新的 JSESSIONID
+            // 第三次：再加载一次模块页，给 WAF 和 CAS 最后一次机会
             warmupPageUrl = null
             warmupPageError = null
             generation = warmupGeneration.incrementAndGet()
             publish(ticket) { ui ->
-                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = CTGU_PORTAL_URL)
+                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
             }
-            Thread.sleep(6_000)
+            waitForWarmup(ticket)
             epoch.check(ticket)
             try {
                 return attempt()
             } catch (retry: Exception) {
-                // 仍然失败也不要清登录态：保留会话让用户稍后重试，
-                // 只有真正返回登录页（SchoolSessionExpired）才退出。
+                // 仍然失败也不要清登录态：保留会话让用户稍后重试。
+                // 这不一定是登录过期，更多是 WAF / 校外网络问题，提示清楚一点。
                 if (isSecurityFailure(retry)) {
-                    throw SchoolFailure("教务登录已过期，请重新登录。登录状态已保留。")
+                    throw SchoolFailure(
+                        "教务系统拒绝了本次访问（安全校验未通过）。" +
+                            "校外请先连校园网或学校 WebVPN；校内可以重试或重新登录。登录状态已保留。"
+                    )
                 }
                 throw retry
             }

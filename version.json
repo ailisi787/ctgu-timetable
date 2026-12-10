@@ -1,11 +1,11 @@
 {
-  "versionCode": 31,
-  "versionName": "1.2.11",
+  "versionCode": 32,
+  "versionName": "1.2.12",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 课表页顶栏改为图标按钮，标题不再被挤出去\n2. 新建按钮改为陶土色圆形，同步/设置更简洁\n3. 其余与 1.2.10 相同",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.11/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.11/ctgu-timetable-latest.apk",
+  "changelog": "1. 修复预热重试时机，减少登录过期误报\n2. 考试页增加重新登录按钮，自动打开登录网页\n3. 错误提示区分校园网/WebVPN 与安全校验问题",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.12/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.12/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }
