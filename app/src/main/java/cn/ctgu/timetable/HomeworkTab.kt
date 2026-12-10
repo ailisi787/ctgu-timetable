@@ -218,9 +218,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 return@evaluateJavascript
             }
             val before = items.size
-            val merged = store.merge(items, parsed)
+            val merged = store.update { existing -> store.merge(existing, parsed) }
             items = merged
-            store.save(merged)
             val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
                 .format(java.util.Date())
             autoNote = if (merged.size > before) {
@@ -243,9 +242,8 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 // 接口同步是全量结果：用新结果替换旧的接口条目，避免已完成的作业一直留在清单里；
                 // 用户手动删除过的 id 不再恢复。
                 val incoming = sync.items
-                val merged = mergeHomework(store, items, sync)
+                val merged = store.update { existing -> mergeHomework(store, existing, sync) }
                 items = merged
-                store.save(merged)
                 lastSyncAt = System.currentTimeMillis()
                 val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
                     .format(java.util.Date())
@@ -308,9 +306,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             confirmButton = {
                 TextButton(onClick = {
                     store.markDeleted(listOf(target.id))
-                    val next = items.filterNot { it.id == target.id }
-                    items = next
-                    store.save(next)
+                    items = store.update { existing -> existing.filterNot { it.id == target.id } }
                     pendingDelete = null
                     syncNote = "已删除「${target.title.take(16)}」"
                 }) { Text("删除", color = palette.danger) }
@@ -473,6 +469,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                             }
 
                             override fun onPageFinished(view: WebView, url: String?) {
+                                if (web !== view) return
                                 CookieManager.getInstance().flush()
                                 refreshLoginState()
                                 if (loggedIn) {
@@ -481,30 +478,41 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                                     }?.let(store::saveLastPage)
                                 }
                                 android.util.Log.i("YUKETANG", "webview=${view.width}x${view.height} url=$url")
-                                view.postDelayed({ view.evaluateJavascript(FIT_SCRIPT, null) }, 1200)
-                                view.evaluateJavascript(
-                                    "(document.body&&document.body.innerText?document.body.innerText.length:-1).toString()"
-                                ) { len ->
-                                    android.util.Log.i("YUKETANG", "page=$url bodyTextLen=$len")
+                                view.postDelayed({
+                                    if (web === view) runCatching { view.evaluateJavascript(FIT_SCRIPT, null) }
+                                }, 1200)
+                                runCatching {
                                     view.evaluateJavascript(
-                                        "JSON.stringify({app:(document.getElementById('app')||{innerHTML:''}).innerHTML.length," +
-                                            "scripts:document.scripts.length,ready:document.readyState})"
-                                    ) { info -> android.util.Log.i("YUKETANG", "dom=$info") }
-                                    val n = len?.trim()?.trim('"')?.toIntOrNull() ?: -1
-                                    if (n in 0..40) {
-                                        message = "雨课堂网页没有正常加载，可以点右上角「浏览器」打开，或稍后重试。"
+                                        "(document.body&&document.body.innerText?document.body.innerText.length:-1).toString()"
+                                    ) { len ->
+                                        if (web !== view) return@evaluateJavascript
+                                        android.util.Log.i("YUKETANG", "page=$url bodyTextLen=$len")
+                                        runCatching {
+                                            view.evaluateJavascript(
+                                                "JSON.stringify({app:(document.getElementById('app')||{innerHTML:''}).innerHTML.length," +
+                                                    "scripts:document.scripts.length,ready:document.readyState})"
+                                            ) { info -> android.util.Log.i("YUKETANG", "dom=$info") }
+                                        }
+                                        val n = len?.trim()?.trim('"')?.toIntOrNull() ?: -1
+                                        if (n in 0..40) {
+                                            message = "雨课堂网页没有正常加载，可以点右上角「浏览器」打开，或稍后重试。"
+                                        }
                                     }
                                 }
                             }
 
                             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                if (web !== view) return
                                 refreshLoginState()
-                                view.evaluateJavascript(API_HOOK_SCRIPT, null)
-                                view.evaluateJavascript(FIT_SCRIPT, null)
+                                runCatching {
+                                    view.evaluateJavascript(API_HOOK_SCRIPT, null)
+                                    view.evaluateJavascript(FIT_SCRIPT, null)
+                                }
                             }
 
                             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                                view.evaluateJavascript(FIT_SCRIPT, null)
+                                if (web !== view) return
+                                runCatching { view.evaluateJavascript(FIT_SCRIPT, null) }
                             }
 
                             override fun onReceivedHttpError(
@@ -632,8 +640,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         .clickable {
                             // 清空只是清本机显示，不把条目永久拉黑；下次同步会重新拉取
                             store.clearDeleted()
-                            items = emptyList()
-                            store.save(items)
+                            items = store.update { emptyList() }
                             syncNote = "已清空，点「同步」可重新拉取"
                         }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -664,6 +671,14 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = palette.textPrimary),
                         ) { Text("打开雨课堂", color = palette.bgPage, fontWeight = FontWeight.SemiBold) }
+                        if (store.deletedIds().isNotEmpty()) {
+                            TextButton(onClick = {
+                                store.clearDeleted()
+                                syncAll()
+                            }) {
+                                Text("恢复被删除的作业", fontSize = 12.sp, color = palette.accent)
+                            }
+                        }
                     }
                 }
             }

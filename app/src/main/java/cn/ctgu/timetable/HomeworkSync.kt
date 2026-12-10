@@ -19,12 +19,7 @@ internal fun mergeHomework(
     existing: List<HomeworkItem>,
     sync: YuketangApi.SyncResult,
 ): List<HomeworkItem> {
-    val blocked = if (existing.isEmpty()) {
-        store.clearDeleted()
-        emptySet()
-    } else {
-        store.deletedIds()
-    }
+    val blocked = store.deletedIds()
     val fresh = sync.items.filterNot { it.id in blocked }
     val failedPrefixes = sync.failedCourseIds.map { "ykt|$it|" }
     val oldForFailed = existing.filter { item -> failedPrefixes.any { item.id.startsWith(it) } }
@@ -51,10 +46,9 @@ internal object HomeworkSync {
 class YuketangSyncWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result {
         val store = HomeworkStore(applicationContext)
-        val existing = store.load()
         return try {
             val sync = YuketangApi().syncAll()
-            store.save(mergeHomework(store, existing, sync))
+            store.update { existing -> mergeHomework(store, existing, sync) }
             Result.success()
         } catch (_: YuketangApi.SessionExpired) {
             // 等用户打开作业页用网页重新登录，后台不弹任何东西

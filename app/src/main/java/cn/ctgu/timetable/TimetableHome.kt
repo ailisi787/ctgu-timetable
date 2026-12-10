@@ -76,6 +76,7 @@ import androidx.compose.ui.zIndex
 import cn.ctgu.timetable.school.CTGU_COOKIE_URL
 import cn.ctgu.timetable.school.CTGU_LOGIN_URL
 import cn.ctgu.timetable.school.CTGU_WARMUP_URL
+import cn.ctgu.timetable.school.isAutoFillPage
 import cn.ctgu.timetable.school.CtguProtocol
 import com.kyant.backdrop.backdrops.layerBackdrop
 import cn.ctgu.timetable.liquid.LiquidBottomTab
@@ -1145,12 +1146,16 @@ private fun LoginPage(
     val palette = LocalAppPalette.current
     val state = model.state
     var webOpen by rememberSaveable { mutableStateOf(false) }
+    var autoOpenAttempted by rememberSaveable { mutableStateOf(false) }
 
-    // 从「重新登录」进来时直接打开教务网页；开了自动登录的话，登录页一出现就自动打开
+    // 从「重新登录」进来时直接打开教务网页；开了自动登录的话，登录页一出现就自动打开。
+    // autoOpenAttempted 会跨 Activity 重建保存，用户手动返回后不会又被强行打开。
     LaunchedEffect(state.openLoginWeb, state.autoLogin, state.credentialsSaved) {
-        if (state.openLoginWeb || (state.autoLogin && state.credentialsSaved)) {
+        val explicit = state.openLoginWeb
+        if (explicit || (!autoOpenAttempted && state.autoLogin && state.credentialsSaved)) {
+            autoOpenAttempted = true
             webOpen = true
-            if (state.openLoginWeb) model.consumeOpenLoginWeb()
+            if (explicit) model.consumeOpenLoginWeb()
         }
     }
 
@@ -1573,10 +1578,12 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                            if (web !== view) return
                             loading = true
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
+                            if (web !== view) return
                             loading = false
                             currentUrl = url ?: ""
                             CookieManager.getInstance().flush()
@@ -1586,17 +1593,25 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                                 currentUrl.contains("/cas/", ignoreCase = true)
                             if (loginPage) {
                                 // 自动勾选「记住我」，延长统一认证会话的寿命
-                                view.evaluateJavascript(REMEMBER_ME_SCRIPT, null)
-                                view.postDelayed({ view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }, 900)
-                                // 开启了自动登录：把保存的学号密码填进学校登录页
-                                if (model.state.autoLogin && autoFillAttempts < 3) {
+                                runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
+                                view.postDelayed({
+                                    if (web === view) {
+                                        runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
+                                    }
+                                }, 900)
+                                // 开启了自动登录：只在学校 HTTPS 统一认证登录页填充
+                                if (model.state.autoLogin && isAutoFillPage(currentUrl) && autoFillAttempts < 3) {
                                     val now = System.currentTimeMillis()
                                     if (currentUrl != lastAutoFillUrl || now - lastAutoFillAt > 5_000) {
                                         lastAutoFillUrl = currentUrl
                                         lastAutoFillAt = now
                                         autoFillAttempts++
+                                        val pageAtRequest = currentUrl
                                         model.autoFillLogin { script ->
-                                            view.evaluateJavascript(script, null)
+                                            // 异步读取凭据期间页面可能已经跳走，确认还是同一个登录页再填
+                                            if (web === view && isAutoFillPage(view.url) && view.url == pageAtRequest) {
+                                                runCatching { view.evaluateJavascript(script, null) }
+                                            }
                                         }
                                     }
                                 }
@@ -1612,11 +1627,29 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                                 view.loadUrl(CTGU_WARMUP_URL)
                             }
                             // 自动登录模式下，Cookie 一就绪就自动完成登录并同步
-                            if (cookieReady && model.state.autoLogin && !submitted && !model.state.busy) {
-                                submitted = true
-                                if (!cookie.isNullOrBlank()) {
-                                    model.completeLogin(cookie)
-                                    onBack()
+                            if (cookieReady && model.state.autoLogin && !submitted &&
+                                !model.state.storageProblem
+                            ) {
+                                if (model.state.busy) {
+                                    // 当前有别的操作在跑，过一会再试一次，别让自动登录静默失效
+                                    view.postDelayed({
+                                        if (web === view && cookieReady && !submitted &&
+                                            !model.state.busy && !model.state.storageProblem
+                                        ) {
+                                            submitted = true
+                                            val fresh = CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
+                                            if (!fresh.isNullOrBlank()) {
+                                                model.completeLogin(fresh)
+                                                onBack()
+                                            }
+                                        }
+                                    }, 1_500)
+                                } else {
+                                    submitted = true
+                                    if (!cookie.isNullOrBlank()) {
+                                        model.completeLogin(cookie)
+                                        onBack()
+                                    }
                                 }
                             }
                         }

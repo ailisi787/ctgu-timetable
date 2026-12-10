@@ -1,11 +1,11 @@
 {
-  "versionCode": 33,
-  "versionName": "1.2.13",
+  "versionCode": 34,
+  "versionName": "1.2.14",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 新增可选自动登录：本机加密保存学号密码\n2. 登录页自动填充并完成登录，掉线后自动恢复\n3. 密码不上传、不写日志，退出登录会删除",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.13/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.13/ctgu-timetable-latest.apk",
+  "changelog": "1. 修复预热等待误判，安全校验重试不再过早\n2. 考试/成绩/空教室改用模块页 Referer，修复持续 403\n3. 自动登录凭据保存与退出登录串行化",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.14/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.14/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

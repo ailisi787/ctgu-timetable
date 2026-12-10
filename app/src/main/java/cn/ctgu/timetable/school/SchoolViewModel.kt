@@ -81,6 +81,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private val worker = SchoolWorkQueue.executor
     private val main = Handler(Looper.getMainLooper())
     private val epoch = SessionEpoch()
+    // 凭据的保存/删除用独立的 epoch：relogin 不能取消排队中的「删除保存的密码」
+    private val credentialEpoch = SessionEpoch()
     private val vault = LoginVault(application)
     private val credentials = CredentialVault(application)
     private val autoLoginPrefs = application.getSharedPreferences("auto_login", Application.MODE_PRIVATE)
@@ -89,6 +91,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile private var session: CtguSession? = null
     // 隐藏预热 WebView 最近加载完成的页面（主线程写、工作线程读）
     @Volatile private var warmupPageUrl: String? = null
+    // 最近一次「加载完成」的页面；onPageStarted 只更新 warmupPageUrl，不代表加载完成
+    @Volatile private var warmupPageFinished: String? = null
     // 预热页主文档加载失败（网络问题），不能当成「登录态还有效」
     @Volatile private var warmupPageError: String? = null
     // 每次重新挂载预热页都换一个代号，旧 WebView 迟到的回调直接丢弃
@@ -112,6 +116,16 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     init {
         schedulePrefs.registerOnSharedPreferenceChangeListener(resultListener)
         worker.execute {
+            // 上次「退出登录」如果在清理中途被系统杀掉，这里补完
+            if (autoLoginPrefs.getBoolean("logout_pending", false)) {
+                val credentialsCleared = runCatching { credentials.clear() }.isSuccess
+                val vaultCleared = runCatching { vault.clear() }.isSuccess
+                runCatching { clearCtguCookies(clearSso = true) }
+                autoLoginPrefs.edit().putBoolean("enabled", false).apply()
+                if (credentialsCleared && vaultCleared) {
+                    autoLoginPrefs.edit().putBoolean("logout_pending", false).commit()
+                }
+            }
             var local: StoredSemester? = null
             var storageProblem = false
             var vaultProblem = false
@@ -217,10 +231,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val ticket = epoch.current()
+        val credTicket = credentialEpoch.current()
         worker.execute {
             try {
-                credentials.save(user, password)
-                autoLoginPrefs.edit().putBoolean("enabled", true).apply()
+                // 和「退出当前账号」串行化：退出后不会再被排队中的保存写回来
+                credentialEpoch.commit(credTicket) {
+                    credentials.save(user, password)
+                    autoLoginPrefs.edit().putBoolean("enabled", true).apply()
+                }
                 publish(ticket) { it.copy(autoLogin = true, credentialsSaved = true) }
                 main.post { done(null) }
             } catch (_: Exception) {
@@ -240,9 +258,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearCredentials() {
         val ticket = epoch.current()
+        val credTicket = credentialEpoch.current()
         worker.execute {
-            runCatching { credentials.clear() }
-            autoLoginPrefs.edit().putBoolean("enabled", false).apply()
+            runCatching {
+                credentialEpoch.commit(credTicket) {
+                    credentials.clear()
+                    autoLoginPrefs.edit().putBoolean("enabled", false).apply()
+                }
+            }
             publish(ticket) { it.copy(autoLogin = false, credentialsSaved = false, notice = "已删除保存的密码。") }
         }
     }
@@ -264,11 +287,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         // 先在主线程清掉内存会话和加密 Cookie：清理若排在长网络任务后面，
         // 进程被杀时会把登录态留在本机。
         session = null
-        val firstClear = runCatching { vault.clear() }.isSuccess
         if (clearCredentials) {
+            // 两阶段退出：先落一个标记，进程在清理中途被杀时，下次启动会把凭据补清
+            credentialEpoch.invalidate()
+            autoLoginPrefs.edit().putBoolean("logout_pending", true).commit()
             runCatching { credentials.clear() }
             autoLoginPrefs.edit().putBoolean("enabled", false).apply()
         }
+        val firstClear = runCatching { vault.clear() }.isSuccess
         state = state.copy(
             busy = true, signedIn = false, status = "正在退出登录…", error = null, syncNotice = null,
             businesses = emptyList(), backupPreview = null, syncReview = null, termPrompt = null,
@@ -283,8 +309,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         worker.execute {
             try {
                 if (!firstClear) vault.clear()
-                // 只清教务站的 Cookie，保留雨课堂等其他站点的登录态
-                clearCtguCookies()
+                // 只清教务站的 Cookie，保留雨课堂等其他站点的登录态；
+                // 主动退出时连 SSO 一起清，relogin 时保留 SSO 以便自动回填
+                clearCtguCookies(clearSso = clearCredentials)
+                if (clearCredentials) {
+                    autoLoginPrefs.edit().putBoolean("logout_pending", false).commit()
+                }
                 allRooms = emptyList()
                 matrixRooms = emptyList()
                 publish(ticket) { it.copy(busy = false, vaultProblem = false, status = "已退出登录，本地课表保留。") }
@@ -294,16 +324,29 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 只清教务 jwxt 站点的 Cookie，避免连带退出雨课堂作业。 */
-    private fun clearCtguCookies() {
+    /**
+     * 清教务 Cookie。clearSso=true 时连学校统一认证（ids.ctgu.edu.cn）的
+     * TGC 一起清掉，用于「退出当前账号」；relogin 时保留 SSO，才能自动回填。
+     * 同时覆盖 /jwapp、/jwapp/、/authserver、/authserver/ 等不同 Path。
+     */
+    private fun clearCtguCookies(clearSso: Boolean) {
         val manager = android.webkit.CookieManager.getInstance()
-        listOf("http://jwxt.ctgu.edu.cn/jwapp/", "http://jwxt.ctgu.edu.cn/").forEach { url ->
+        fun expire(url: String, paths: List<String>) {
             val cookie = runCatching { manager.getCookie(url) }.getOrNull().orEmpty()
             cookie.split(";").map { it.trim().substringBefore("=") }.filter { it.isNotBlank() }
                 .forEach { name ->
-                    manager.setCookie(url, "$name=; Max-Age=0; Path=/jwapp")
-                    manager.setCookie(url, "$name=; Max-Age=0; Path=/")
+                    paths.forEach { path ->
+                        manager.setCookie(url, "$name=; Max-Age=0; Path=$path")
+                    }
                 }
+        }
+        listOf("http://jwxt.ctgu.edu.cn/jwapp/", "http://jwxt.ctgu.edu.cn/").forEach { url ->
+            expire(url, listOf("/", "/jwapp", "/jwapp/"))
+        }
+        if (clearSso) {
+            listOf("https://ids.ctgu.edu.cn/", "https://ids.ctgu.edu.cn/authserver/").forEach { url ->
+                expire(url, listOf("/", "/authserver", "/authserver/"))
+            }
         }
         manager.flush()
     }
@@ -516,6 +559,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         if (state.signedIn && !state.storageProblem) {
             val generation = warmupGeneration.incrementAndGet()
             warmupPageUrl = null
+            warmupPageFinished = null
             warmupPageError = null
             state = state.copy(warmupTick = generation, warmupUrl = url)
         }
@@ -530,6 +574,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         if (generation != warmupGeneration.get()) return
         // 一开始导航就说明已经离开上一页，避免把「正在从登录页跳走」误判成密码页
         warmupPageUrl = url
+        warmupPageFinished = null
     }
 
     fun onWarmupPageFinished(generation: Long, url: String?) {
@@ -537,6 +582,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         // 注意：加载失败时 WebView 也会回调 onPageFinished，所以这里不能清掉失败标记；
         // 失败标记只在下一次 warmupSession / 静默续期开始时重置。
         warmupPageUrl = url
+        warmupPageFinished = url
         // 加载失败的页面也会回调 onPageFinished，这时 Cookie 可能是残缺的，不要覆盖保险箱。
         // 普通预热没有接口验证兜底，要求同时具备 JSESSIONID 与 _WEU 才保存。
         if (url != null && warmupPageError == null && SilentRenewal.isJwappPage(url)) {
@@ -549,6 +595,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     fun onWarmupPageFailed(generation: Long, url: String?) {
         if (generation != warmupGeneration.get()) return
         warmupPageUrl = null
+        warmupPageFinished = null
         warmupPageError = url ?: "load-failed"
     }
 
@@ -703,6 +750,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             load = {
                 val generation = warmupGeneration.incrementAndGet()
                 warmupPageUrl = null
+                warmupPageFinished = null
                 warmupPageError = null
                 publish(ticket) { ui ->
                     // 期间如果又挂载了更新的预热页，不要用旧代号把它顶回去
@@ -730,7 +778,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         while (System.currentTimeMillis() < deadline) {
             epoch.check(ticket)
             if (warmupPageError != null) return false
-            val page = warmupPageUrl
+            val page = warmupPageFinished
             if (page != null && SilentRenewal.isJwappPage(page)) {
                 // 页面刚 finish，WAF 的 _WEU 可能还要等页面脚本跑一下
                 Thread.sleep(1_200)
@@ -760,6 +808,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             if (!isSecurityFailure(e)) throw e
             // 第一次：预热后重试
             warmupPageUrl = null
+            warmupPageFinished = null
             warmupPageError = null
             var generation = warmupGeneration.incrementAndGet()
             publish(ticket) { ui ->
@@ -774,6 +823,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             }
             // 第二次：WAF 有时要两次刷新才放行，再试一次
             warmupPageUrl = null
+            warmupPageFinished = null
             warmupPageError = null
             generation = warmupGeneration.incrementAndGet()
             publish(ticket) { ui ->
@@ -788,6 +838,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             }
             // 第三次：再加载一次模块页，给 WAF 和 CAS 最后一次机会
             warmupPageUrl = null
+            warmupPageFinished = null
             warmupPageError = null
             generation = warmupGeneration.incrementAndGet()
             publish(ticket) { ui ->
@@ -1149,6 +1200,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val needsWarmup = message.contains("401") || message.contains("403") || message.contains("安全校验")
         if (needsWarmup) {
             warmupPageUrl = null
+            warmupPageFinished = null
             warmupPageError = null
         }
         val generation = if (needsWarmup) warmupGeneration.incrementAndGet() else null

@@ -1,5 +1,21 @@
 package cn.ctgu.timetable.school
 
+import android.net.Uri
+
+/**
+ * 只有学校统一身份认证的 HTTPS 登录页才允许自动填充。
+ * 不能按 URL 子串判断：jwapp 的 dbLogin 是 HTTP 页面，查询串里带 "cas" 的
+ * 普通页面也不应该拿到密码。严格限制到 ids.ctgu.edu.cn 的 /authserver/login。
+ */
+internal fun isAutoFillPage(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    val host = uri.host?.lowercase() ?: return false
+    val path = uri.path.orEmpty()
+    return host == "ids.ctgu.edu.cn" && path.contains("/authserver/login", ignoreCase = true)
+}
+
 /** 把任意字符串安全地转成 JS 字符串字面量（只用于本机登录页填充，不写日志）。 */
 internal fun jsStringLiteral(value: String): String = buildString {
     append('"')

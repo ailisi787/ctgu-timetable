@@ -31,30 +31,39 @@ internal class HomeworkStore(context: Context) {
     private val prefs = context.getSharedPreferences("yuketang_homework", Context.MODE_PRIVATE)
     private val gson = Gson()
 
-    fun load(): List<HomeworkItem> {
-        val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyList()
-        return runCatching {
+    fun load(): List<HomeworkItem> = synchronized(LOCK) {
+        val raw = prefs.getString(KEY_ITEMS, null) ?: return@synchronized emptyList()
+        runCatching {
             val type = object : TypeToken<List<HomeworkItem>>() {}.type
             gson.fromJson<List<HomeworkItem>>(raw, type) ?: emptyList()
         }.getOrDefault(emptyList())
     }
 
-    fun save(items: List<HomeworkItem>) {
+    fun save(items: List<HomeworkItem>) = synchronized(LOCK) {
         prefs.edit().putString(KEY_ITEMS, gson.toJson(items)).apply()
     }
 
-    fun merge(existing: List<HomeworkItem>, incoming: List<HomeworkItem>): List<HomeworkItem> {
-        // 用「标题 + 截止时间」去重：同一条作业在不同页面被识别到也只保留一份。
-        val byKey = LinkedHashMap<String, HomeworkItem>()
-        existing.forEach { byKey[keyOf(it)] = it }
-        incoming.forEach { byKey[keyOf(it)] = it }
-        return byKey.values.sortedWith(
-            // 已完成的考试排到最后；其余按截止时间，未完成的作业和即将开始的考试优先
-            compareBy<HomeworkItem> { it.exam && (it.statusText == "已完成" || it.statusText == "已结束") }
-                .thenBy { it.deadlineMillis ?: Long.MAX_VALUE }
-                .thenBy { it.title }
-        )
-    }
+    /** 读最新清单 → 变换 → 保存，整个过程加锁，避免前后台同时同步时互相覆盖。 */
+    fun update(transform: (List<HomeworkItem>) -> List<HomeworkItem>): List<HomeworkItem> =
+        synchronized(LOCK) {
+            val next = transform(load())
+            save(next)
+            next
+        }
+
+    fun merge(existing: List<HomeworkItem>, incoming: List<HomeworkItem>): List<HomeworkItem> =
+        synchronized(LOCK) {
+            // 用「标题 + 截止时间」去重：同一条作业在不同页面被识别到也只保留一份。
+            val byKey = LinkedHashMap<String, HomeworkItem>()
+            existing.forEach { byKey[keyOf(it)] = it }
+            incoming.forEach { byKey[keyOf(it)] = it }
+            byKey.values.sortedWith(
+                // 已完成的考试排到最后；其余按截止时间，未完成的作业和即将开始的考试优先
+                compareBy<HomeworkItem> { it.exam && (it.statusText == "已完成" || it.statusText == "已结束") }
+                    .thenBy { it.deadlineMillis ?: Long.MAX_VALUE }
+                    .thenBy { it.title }
+            )
+        }
 
     private fun keyOf(item: HomeworkItem): String =
         // 接口条目的 id 已包含 classroomId + leaf + 截止时间，直接用它去重，
@@ -71,21 +80,23 @@ internal class HomeworkStore(context: Context) {
     }
 
     /** 用户在本机删除/清空的作业 id：下次同步时不要自动恢复。 */
-    fun deletedIds(): Set<String> =
+    fun deletedIds(): Set<String> = synchronized(LOCK) {
         prefs.getStringSet(KEY_DELETED, emptySet())?.toSet() ?: emptySet()
+    }
 
-    fun markDeleted(ids: Collection<String>) {
-        if (ids.isEmpty()) return
+    fun markDeleted(ids: Collection<String>) = synchronized(LOCK) {
+        if (ids.isEmpty()) return@synchronized
         val merged = (deletedIds() + ids).toList().takeLast(MAX_DELETED)
         prefs.edit().putStringSet(KEY_DELETED, merged.toSet()).apply()
     }
 
     /** 清空 / 恢复时把「已删除」记录一起清掉，下一次同步才能重新拉回来。 */
-    fun clearDeleted() {
+    fun clearDeleted() = synchronized(LOCK) {
         prefs.edit().remove(KEY_DELETED).apply()
     }
 
     private companion object {
+        val LOCK = Any()
         const val KEY_ITEMS = "items_v1"
         const val KEY_LAST_PAGE = "last_page"
         const val KEY_DELETED = "deleted_ids"

@@ -41,7 +41,9 @@ class HttpSchoolTransport(private val cookie: String) : SchoolTransport {
             connection.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01")
             connection.setRequestProperty("X-Requested-With", "XMLHttpRequest")
             connection.setRequestProperty("Origin", CTGU_BASE_URL)
-            connection.setRequestProperty("Referer", "$CTGU_BASE_URL/jwapp/sys/emaphome/portal/index.do")
+            // 学校 WAF 会按模块校验来源页：考试/成绩/空教室请求要带各自模块页的 Referer，
+            // 一直用门户页的 Referer 时考试接口会持续 403（表现为「登录已过期」）。
+            connection.setRequestProperty("Referer", refererFor(path))
             connection.setRequestProperty("Cookie", cookie)
             // 学校 WAF 会拦截默认的 Dalvik UA（返回 403），必须伪装成手机浏览器。
             connection.setRequestProperty("User-Agent", MOBILE_UA)
@@ -92,6 +94,15 @@ class HttpSchoolTransport(private val cookie: String) : SchoolTransport {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun refererFor(path: String): String = when {
+        path.contains("/studentWdksapApp/") ->
+            "$CTGU_BASE_URL/jwapp/sys/studentWdksapApp/*default/index.do"
+        path.contains("/cjcx/") -> "$CTGU_BASE_URL/jwapp/sys/cjcx/*default/index.do"
+        path.contains("/kxjas/") -> "$CTGU_BASE_URL/jwapp/sys/kxjas/*default/index.do"
+        path.contains("/wdkb/") -> "$CTGU_BASE_URL/jwapp/sys/wdkb/*default/index.do"
+        else -> "$CTGU_BASE_URL/jwapp/sys/emaphome/portal/index.do"
     }
 
     private fun decodeEnvelope(text: String): JsonElement {
