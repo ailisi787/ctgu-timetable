@@ -293,6 +293,7 @@ private fun SignedInWorkspace(
                         ) { showingSettings ->
                             if (showingSettings) {
                                 SettingsPage(
+                                    model = model,
                                     state = state,
                                     semesterLabel = semester?.label,
                                     mode = mode,
@@ -949,6 +950,7 @@ private fun TimetableTabContent(
 
 @Composable
 private fun SettingsPage(
+    model: SchoolViewModel,
     state: cn.ctgu.timetable.school.SchoolUiState,
     semesterLabel: String?,
     mode: String,
@@ -1122,6 +1124,8 @@ private fun SettingsPage(
 
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
 
+            AutoLoginCard(model)
+
             OutlinedButton(
                 onClick = onLogout,
                 enabled = state.signedIn || state.vaultProblem,
@@ -1142,11 +1146,11 @@ private fun LoginPage(
     val state = model.state
     var webOpen by rememberSaveable { mutableStateOf(false) }
 
-    // 从「重新登录」进来时直接打开教务网页，CAS 通常会自动回填登录态
-    LaunchedEffect(state.openLoginWeb) {
-        if (state.openLoginWeb) {
+    // 从「重新登录」进来时直接打开教务网页；开了自动登录的话，登录页一出现就自动打开
+    LaunchedEffect(state.openLoginWeb, state.autoLogin, state.credentialsSaved) {
+        if (state.openLoginWeb || (state.autoLogin && state.credentialsSaved)) {
             webOpen = true
-            model.consumeOpenLoginWeb()
+            if (state.openLoginWeb) model.consumeOpenLoginWeb()
         }
     }
 
@@ -1203,8 +1207,9 @@ private fun LoginPage(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "登录在三峡大学教务网页里完成，App 不接收、也不保存你的密码，" +
-                        "只保存登录后产生的会话 Cookie。",
+                    "登录在三峡大学教务网页里完成。默认不保存密码；" +
+                        "开启下方「自动登录」后，学号密码会用 Android Keystore 加密保存在本机，" +
+                        "仅用于自动填充学校登录页。",
                     fontSize = 12.5.sp,
                     lineHeight = 19.sp,
                     color = palette.textSecondary,
@@ -1222,6 +1227,7 @@ private fun LoginPage(
                 ) {
                     Text(if (state.busy) "正在同步…" else "打开教务登录", color = Color.White, fontWeight = FontWeight.Bold)
                 }
+                AutoLoginCard(model)
                 Text(
                     "校外访问可能需要先连校园网或学校 WebVPN。",
                     fontSize = 11.sp,
@@ -1273,6 +1279,147 @@ private fun LoginPage(
                             color = palette.textSecondary,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoLoginCard(model: SchoolViewModel) {
+    val palette = LocalAppPalette.current
+    val state = model.state
+    var editing by remember { mutableStateOf(false) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.bgElevated,
+        border = BorderStroke(0.6.dp, palette.borderSubtle),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("自动登录", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                    Text(
+                        when {
+                            state.autoLogin -> "已开启，掉线后会自动登录"
+                            state.credentialsSaved -> "已保存密码，自动登录已关闭"
+                            else -> "本机加密保存密码，自动填充学校登录页"
+                        },
+                        fontSize = 11.sp,
+                        color = palette.textMuted,
+                    )
+                }
+                Switch(
+                    checked = state.autoLogin,
+                    onCheckedChange = { on ->
+                        if (on && !state.credentialsSaved) {
+                            editing = true
+                        } else {
+                            model.setAutoLogin(on)
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = palette.accent,
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.bgSurface,
+                        uncheckedBorderColor = palette.borderSubtle,
+                    ),
+                )
+            }
+
+            if (editing || (!state.credentialsSaved && state.autoLogin)) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("学号") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { Text(it, color = palette.danger, fontSize = 11.sp) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "取消",
+                        fontSize = 12.sp,
+                        color = palette.textSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { editing = false; error = null }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = {
+                            saving = true
+                            error = null
+                            model.saveCredentials(username, password) { err ->
+                                saving = false
+                                if (err == null) {
+                                    editing = false
+                                    password = ""
+                                } else {
+                                    error = err
+                                }
+                            }
+                        },
+                        enabled = !saving,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                    ) {
+                        Text(if (saving) "保存中…" else "保存并开启", color = Color.White, fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    "密码用 Android Keystore 加密保存在本机，仅用于自动填充学校登录页，不会上传。" +
+                        "退出登录会删除保存的密码。",
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
+                    color = palette.textMuted,
+                )
+            } else if (state.credentialsSaved) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (state.autoLogin) "下次登录会自动填充学号密码" else "自动登录已关闭",
+                        fontSize = 11.sp,
+                        color = palette.textMuted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "更新",
+                        fontSize = 11.5.sp,
+                        color = palette.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { editing = true; error = null }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        "删除",
+                        fontSize = 11.5.sp,
+                        color = palette.danger,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { model.clearCredentials() }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
                 }
             }
         }
@@ -1367,6 +1514,9 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
     var submitted by remember { mutableStateOf(false) }
     var currentUrl by remember { mutableStateOf("") }
     var warmingUp by remember { mutableStateOf(false) }
+    var lastAutoFillUrl by remember { mutableStateOf("") }
+    var lastAutoFillAt by remember { mutableStateOf(0L) }
+    var autoFillAttempts by remember { mutableStateOf(0) }
     val onLoginPage = currentUrl.contains("dbLogin", ignoreCase = true) ||
         currentUrl.contains("authserver", ignoreCase = true) ||
         currentUrl.contains("/cas/", ignoreCase = true)
@@ -1438,6 +1588,18 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                                 // 自动勾选「记住我」，延长统一认证会话的寿命
                                 view.evaluateJavascript(REMEMBER_ME_SCRIPT, null)
                                 view.postDelayed({ view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }, 900)
+                                // 开启了自动登录：把保存的学号密码填进学校登录页
+                                if (model.state.autoLogin && autoFillAttempts < 3) {
+                                    val now = System.currentTimeMillis()
+                                    if (currentUrl != lastAutoFillUrl || now - lastAutoFillAt > 5_000) {
+                                        lastAutoFillUrl = currentUrl
+                                        lastAutoFillAt = now
+                                        autoFillAttempts++
+                                        model.autoFillLogin { script ->
+                                            view.evaluateJavascript(script, null)
+                                        }
+                                    }
+                                }
                             }
                             val hasSession = !cookie.isNullOrBlank() && cookie.contains("JSESSIONID")
                             val hasWafCookie = !cookie.isNullOrBlank() && cookie.contains("_WEU")
@@ -1448,6 +1610,14 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                             if (!loginPage && hasSession && !hasWafCookie && !warmingUp) {
                                 warmingUp = true
                                 view.loadUrl(CTGU_WARMUP_URL)
+                            }
+                            // 自动登录模式下，Cookie 一就绪就自动完成登录并同步
+                            if (cookieReady && model.state.autoLogin && !submitted && !model.state.busy) {
+                                submitted = true
+                                if (!cookie.isNullOrBlank()) {
+                                    model.completeLogin(cookie)
+                                    onBack()
+                                }
                             }
                         }
                     }

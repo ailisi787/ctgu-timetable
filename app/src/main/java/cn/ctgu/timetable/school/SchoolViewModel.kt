@@ -54,6 +54,9 @@ data class SchoolUiState(
     val warmupUrl: String? = null,
     /** 用户点「重新登录」后，登录页自动打开教务网页，省一步点击。 */
     val openLoginWeb: Boolean = false,
+    /** 可选：本机加密保存密码，自动填充学校登录页。 */
+    val autoLogin: Boolean = false,
+    val credentialsSaved: Boolean = false,
     val gradeReport: GradeReport? = null,
     val gradesLoading: Boolean = false,
     val gradesError: String? = null,
@@ -79,6 +82,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private val main = Handler(Looper.getMainLooper())
     private val epoch = SessionEpoch()
     private val vault = LoginVault(application)
+    private val credentials = CredentialVault(application)
+    private val autoLoginPrefs = application.getSharedPreferences("auto_login", Application.MODE_PRIVATE)
     private val store = LocalTimetableStore(TimetableDatabase.get(application).timetable())
     // Only the worker accesses the cookie. UI state never contains it.
     @Volatile private var session: CtguSession? = null
@@ -123,12 +128,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 errors.add("无法读取保存的登录信息，请重新登录。")
             }
             val signedIn = session != null
+            val savedCredentials = runCatching { credentials.load() }.getOrNull()
+            val autoLoginEnabled = autoLoginPrefs.getBoolean("enabled", false) && savedCredentials != null
             val restored = local
             val choices = if (!storageProblem) buildTermChoices() else emptyList()
             val currentKey = if (!storageProblem) store.currentKey() else null
             if (signedIn && restored != null) WeeklySync.schedule(application, restored.successfulAt)
             publish(0) { it.copy(initialized = true, busy = false, signedIn = signedIn, stored = restored,
                 storageProblem = storageProblem, vaultProblem = vaultProblem,
+                autoLogin = autoLoginEnabled, credentialsSaved = savedCredentials != null,
                 semesters = choices, currentKey = currentKey, currentSuccessfulAt = restored?.successfulAt,
                 preview = restored?.week(initialWeek(restored.download.semester)),
                 error = errors.takeIf { it.isNotEmpty() }?.joinToString("\n"),
@@ -186,14 +194,70 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     /** 会话失效后重新走网页登录：直接打开登录网页，CAS 会自动回填登录态。 */
     fun relogin() {
         state = state.copy(openLoginWeb = true)
-        logout()
+        logoutInternal(clearCredentials = false)
     }
 
     fun consumeOpenLoginWeb() {
         if (state.openLoginWeb) state = state.copy(openLoginWeb = false)
     }
 
+    /** 用户主动退出：同时删除本机保存的自动登录密码。 */
     fun logout() {
+        logoutInternal(clearCredentials = true)
+    }
+
+    /**
+     * 保存自动登录凭据（学号 + 密码），用 Android Keystore 加密后写在本机。
+     * 密码不会进入 UI 状态、不会写日志、不会上传。
+     */
+    fun saveCredentials(username: String, password: String, done: (String?) -> Unit) {
+        val user = username.trim()
+        if (user.isBlank() || password.isBlank()) {
+            done("学号和密码都不能为空。")
+            return
+        }
+        val ticket = epoch.current()
+        worker.execute {
+            try {
+                credentials.save(user, password)
+                autoLoginPrefs.edit().putBoolean("enabled", true).apply()
+                publish(ticket) { it.copy(autoLogin = true, credentialsSaved = true) }
+                main.post { done(null) }
+            } catch (_: Exception) {
+                main.post { done("保存失败，请重试。") }
+            }
+        }
+    }
+
+    fun setAutoLogin(enabled: Boolean) {
+        if (enabled && !state.credentialsSaved) {
+            state = state.copy(notice = "请先保存学号和密码。")
+            return
+        }
+        autoLoginPrefs.edit().putBoolean("enabled", enabled).apply()
+        state = state.copy(autoLogin = enabled)
+    }
+
+    fun clearCredentials() {
+        val ticket = epoch.current()
+        worker.execute {
+            runCatching { credentials.clear() }
+            autoLoginPrefs.edit().putBoolean("enabled", false).apply()
+            publish(ticket) { it.copy(autoLogin = false, credentialsSaved = false, notice = "已删除保存的密码。") }
+        }
+    }
+
+    /** 把保存的学号密码填进学校登录页；密码只在内存里短暂经过，不写日志。 */
+    fun autoFillLogin(onScript: (String) -> Unit) {
+        if (!state.autoLogin) return
+        worker.execute {
+            val saved = runCatching { credentials.load() }.getOrNull() ?: return@execute
+            val script = buildAutoFillScript(saved.first, saved.second)
+            main.post { onScript(script) }
+        }
+    }
+
+    private fun logoutInternal(clearCredentials: Boolean) {
         pendingBackup = null
         WeeklySync.cancel(getApplication())
         val ticket = epoch.invalidate()
@@ -201,6 +265,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         // 进程被杀时会把登录态留在本机。
         session = null
         val firstClear = runCatching { vault.clear() }.isSuccess
+        if (clearCredentials) {
+            runCatching { credentials.clear() }
+            autoLoginPrefs.edit().putBoolean("enabled", false).apply()
+        }
         state = state.copy(
             busy = true, signedIn = false, status = "正在退出登录…", error = null, syncNotice = null,
             businesses = emptyList(), backupPreview = null, syncReview = null, termPrompt = null,
@@ -208,6 +276,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             campuses = emptyList(), selectedCampusId = "", selectedBuildingId = "",
             buildingOccupancy = null, freeRoomsLoading = false, freeRoomsError = null,
             examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null,
+            autoLogin = if (clearCredentials) false else state.autoLogin,
+            credentialsSaved = if (clearCredentials) false else state.credentialsSaved,
+            openLoginWeb = if (clearCredentials) false else state.openLoginWeb,
         )
         worker.execute {
             try {
@@ -1056,6 +1127,11 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private fun handleFailure(ticket: Long, e: Exception) {
         android.util.Log.w("CTGU", "failure ${e.javaClass.simpleName}: ${e.message}")
         if (e is SchoolSessionExpired) {
+            if (state.autoLogin) {
+                // 开启了自动登录：直接打开登录网页，自动填充学号密码并登录
+                main.post { if (epoch.current() == ticket) relogin() }
+                return
+            }
             // 不自动退出：静默续期已经尝试过，仍失败时保留本地课表与登录信息，
             // 弹窗让用户决定是否重新登录。这样网络抖动 / 学校临时返回登录页
             // 不会把用户直接踢回登录界面，本地课表也一直可用。

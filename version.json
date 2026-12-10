@@ -1,11 +1,11 @@
 {
-  "versionCode": 32,
-  "versionName": "1.2.12",
+  "versionCode": 33,
+  "versionName": "1.2.13",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "",
-  "changelog": "1. 修复预热重试时机，减少登录过期误报\n2. 考试页增加重新登录按钮，自动打开登录网页\n3. 错误提示区分校园网/WebVPN 与安全校验问题",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.12/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.12/ctgu-timetable-latest.apk",
+  "changelog": "1. 新增可选自动登录：本机加密保存学号密码\n2. 登录页自动填充并完成登录，掉线后自动恢复\n3. 密码不上传、不写日志，退出登录会删除",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.13/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.13/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }
