@@ -42,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import cn.ctgu.timetable.liquid.GlassButtonMaterial
+import cn.ctgu.timetable.liquid.GlassDialogSurface
+import cn.ctgu.timetable.liquid.GlassPillButton
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.ByteArrayOutputStream
@@ -452,10 +455,8 @@ internal fun AppUpdateOverlays(controller: AppUpdateController) {
     controller.dialogUpdate?.let { info ->
         val mandatory = info.isMandatoryFor(controller.localVersionCode)
         Dialog(onDismissRequest = { if (!mandatory) controller.dismissForNow() }) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = palette.bgSurface,
-                border = BorderStroke(0.8.dp, palette.borderSubtle),
+            GlassDialogSurface(
+                palette = palette,
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
             ) {
                 Column(
@@ -500,8 +501,8 @@ internal fun AppUpdateOverlays(controller: AppUpdateController) {
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.bgElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.bgElevated.copy(alpha = 0.72f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -527,11 +528,12 @@ internal fun AppUpdateOverlays(controller: AppUpdateController) {
                         }
                     }
 
-                    Button(
+                    GlassPillButton(
                         onClick = { controller.openUrl(info.primaryDownloadUrl) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        material = GlassButtonMaterial.Tinted,
+                        tintColor = palette.accent,
+                        isLightTheme = !palette.isDark,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             "高速下载更新（国内加速直链）",
@@ -543,7 +545,7 @@ internal fun AppUpdateOverlays(controller: AppUpdateController) {
 
                     OutlinedButton(
                         onClick = { controller.openUrl(info.releasePageUrl) },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth().height(42.dp),
                     ) {
                         Text("备用：前往 GitHub 发布页下载", fontSize = 13.sp)

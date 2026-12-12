@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.ctgu.timetable.school.ExamTaskItem
@@ -50,12 +51,13 @@ internal fun ExamsTab(
     semesterLabel: String,
     onRefresh: () -> Unit,
     onRelogin: () -> Unit,
+    bottomBarPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAppPalette.current
     val today = remember { LocalDate.now(ZoneId.of("Asia/Shanghai")) }
 
-    Column(modifier.fillMaxSize().background(palette.bgPage)) {
+    Column(modifier.fillMaxSize()) {
         // Header
         Row(
             modifier = Modifier
@@ -161,7 +163,7 @@ internal fun ExamsTab(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         LazyColumn(
                             modifier = Modifier.widthIn(max = 920.dp).fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = bottomBarPadding),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (useTwoColumns) {

@@ -68,6 +68,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -79,9 +80,15 @@ import cn.ctgu.timetable.school.CTGU_WARMUP_URL
 import cn.ctgu.timetable.school.isAllowedHost
 import cn.ctgu.timetable.school.isAutoFillPage
 import cn.ctgu.timetable.school.CtguProtocol
-import com.kyant.backdrop.backdrops.layerBackdrop
+import cn.ctgu.timetable.liquid.GlassButtonMaterial
+import cn.ctgu.timetable.liquid.GlassDialogSurface
+import cn.ctgu.timetable.liquid.GlassPillButton
 import cn.ctgu.timetable.liquid.LiquidBottomTab
 import cn.ctgu.timetable.liquid.LiquidBottomTabs
+import cn.ctgu.timetable.liquid.editorialGlassAura
+import cn.ctgu.timetable.liquid.liquidGlassCard
+import cn.ctgu.timetable.liquid.liquidGlassToolbar
+import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import cn.ctgu.timetable.school.SchoolCourse
 import cn.ctgu.timetable.school.SchoolViewModel
@@ -227,6 +234,7 @@ private fun SignedInWorkspace(
     var editCourse by remember { mutableStateOf<SchoolCourse?>(null) }
     var initialCourse by remember { mutableStateOf<SchoolCourse?>(null) }
     var detail by remember { mutableStateOf<SchoolCourse?>(null) }
+    var homeworkWebOpen by remember { mutableStateOf(false) }
 
     val state = model.state
     val semester = state.stored?.download?.semester
@@ -310,6 +318,7 @@ private fun SignedInWorkspace(
             } else {
                 BoxWithConstraints(Modifier.fillMaxSize().background(palette.bgPage)) {
                     val isTabletLayout = maxWidth >= 600.dp
+                    val tabBottomPadding = if (isTabletLayout) 16.dp else 96.dp
 
                     val mainContent: @Composable (Modifier) -> Unit = { contentModifier ->
                         AnimatedContent(
@@ -411,6 +420,7 @@ private fun SignedInWorkspace(
                                                         editing = true
                                                     }
                                                 },
+                                                bottomBarPadding = if (isTabletLayout) 0.dp else 86.dp,
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
@@ -420,6 +430,7 @@ private fun SignedInWorkspace(
                                                 loading = state.gradesLoading,
                                                 error = state.gradesError,
                                                 onRefresh = { if (state.signedIn) model.loadGrades(force = true) else onExitOffline() },
+                                                bottomBarPadding = tabBottomPadding,
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
@@ -436,6 +447,7 @@ private fun SignedInWorkspace(
                                                 onSelectBuilding = model::selectBuilding,
                                                 onSelectDate = model::selectFreeRoomDate,
                                                 onRefresh = { if (state.signedIn) model.loadCampusAndRooms(force = true) else onExitOffline() },
+                                                bottomBarPadding = tabBottomPadding,
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
@@ -448,11 +460,16 @@ private fun SignedInWorkspace(
                                                 semesterLabel = semester?.label.orEmpty(),
                                                 onRefresh = { if (state.signedIn) model.loadExamTasks(force = true) else onExitOffline() },
                                                 onRelogin = { if (state.signedIn) model.relogin() else onExitOffline() },
+                                                bottomBarPadding = tabBottomPadding,
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
                                         AppTab.HOMEWORK -> {
-                                            HomeworkTab(modifier = Modifier.fillMaxSize().zIndex(2f))
+                                            HomeworkTab(
+                                                bottomBarPadding = tabBottomPadding,
+                                                onWebVisibleChanged = { homeworkWebOpen = it },
+                                                modifier = Modifier.fillMaxSize().zIndex(2f),
+                                            )
                                         }
                                     }
                                     }
@@ -532,21 +549,21 @@ private fun SignedInWorkspace(
                             )
                         }
                     } else {
-                        // Phone Portrait: 液态玻璃底部导航（底层内容录制给玻璃采样）
+                        // Phone Portrait: 液态玻璃底部导航（底层内容流经底栏后方供玻璃折射采样）
                         val glassBackdrop = rememberLayerBackdrop()
-                        Box(Modifier.fillMaxSize().background(palette.bgPage)) {
+                        Box(Modifier.fillMaxSize().editorialGlassAura(palette)) {
                             mainContent(
                                 Modifier
                                     .fillMaxSize()
                                     .then(
-                                        // WebView 放进录制层在部分机型上会收不到点击，教务页签时跳过录制
-                                        if (activeTab == AppTab.HOMEWORK) Modifier else Modifier.layerBackdrop(glassBackdrop)
+                                        // 仅在雨课堂内嵌 WebView 展开时跳过录制，清单态仍参与底栏折射
+                                        if (activeTab == AppTab.HOMEWORK && homeworkWebOpen) Modifier
+                                        else Modifier.layerBackdrop(glassBackdrop)
                                     )
                                     .statusBarsPadding()
-                                    .padding(bottom = 92.dp)
                             )
                             if (!settings) {
-                                // 官方 LiquidBottomTabs：长按/拖动会有液滴跟随和挤压反馈
+                                // 对应 bilalgursen/liquid-glass GlassTabs + GlassLens：双层染色液滴随手势折射滑动
                                 LiquidBottomTabs(
                                     selectedTabIndex = { AppTab.entries.indexOfFirst { it.name == activeTabName }.coerceAtLeast(0) },
                                     onTabSelected = { activeTabName = AppTab.entries[it].name },
@@ -554,30 +571,30 @@ private fun SignedInWorkspace(
                                     tabsCount = AppTab.entries.size,
                                     // 跟随 App 内选择的主题，而不是系统深浅色
                                     isLightTheme = !palette.isDark,
+                                    accentColor = palette.accent,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .navigationBarsPadding()
                                         .padding(horizontal = 18.dp, vertical = 10.dp)
                                         .fillMaxWidth(),
                                 ) {
-                                    val selected = AppTab.entries.indexOf(activeTab)
                                     for (i in AppTab.entries.indices) {
                                         val tab = AppTab.entries[i]
-                                        val isSelected = i == selected
+                                        val isSelected = activeTab == tab
                                         LiquidBottomTab(
                                             onClick = { activeTabName = tab.name },
                                         ) {
                                             Icon(
                                                 tab.icon,
                                                 contentDescription = tab.label,
-                                                tint = if (isSelected) palette.accent else palette.textMuted,
+                                                tint = palette.textMuted,
                                                 modifier = Modifier.size(21.dp),
                                             )
                                             Text(
                                                 tab.label,
                                                 fontSize = 11.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isSelected) palette.accent else palette.textMuted,
+                                                color = palette.textMuted,
                                                 maxLines = 1,
                                             )
                                         }
@@ -749,7 +766,7 @@ private fun SignedInWorkspace(
 
         syncResult?.let { (title, reason) ->
             Dialog(onDismissRequest = { syncResult = null; model.dismissSyncNotice() }) {
-                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+                GlassDialogSurface(palette = palette) {
                     Column(
                         Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -778,10 +795,13 @@ private fun SignedInWorkspace(
                                     modifier = Modifier.weight(1f),
                                 ) { Text("重新登录", color = palette.accent) }
                             }
-                            FilledTonalButton(
+                            GlassPillButton(
                                 onClick = { syncResult = null; model.dismissSyncNotice() },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                            ) { Text("确认") }
+                                material = GlassButtonMaterial.Tinted,
+                                tintColor = palette.accent,
+                                isLightTheme = !palette.isDark,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("确认", color = Color.White, fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 }
@@ -858,6 +878,7 @@ private fun TimetableTabContent(
     onOpenSettings: () -> Unit,
     onCourseClick: (SchoolCourse) -> Unit,
     onCourseLongClick: (SchoolCourse) -> Unit,
+    bottomBarPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAppPalette.current
@@ -872,7 +893,7 @@ private fun TimetableTabContent(
         }
     }
 
-    Column(modifier.background(palette.bgPage)) {
+    Column(modifier.padding(bottom = bottomBarPadding)) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1243,84 +1264,93 @@ private fun LoginPage(
         return
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(palette.bgPage)
-            .safeDrawingPadding()
-            .imePadding(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = palette.bgSurface,
-            border = BorderStroke(0.8.dp, palette.borderSubtle),
-            modifier = Modifier
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-                .widthIn(max = 420.dp)
-                .fillMaxWidth(),
+    val loginBackdrop = rememberLayerBackdrop()
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .layerBackdrop(loginBackdrop)
+                .editorialGlassAura(palette)
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .imePadding(),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                Modifier
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 28.dp, vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .liquidGlassCard(loginBackdrop, palette),
             ) {
-                Box(
+                Column(
                     Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(0.8.dp, palette.borderSubtle, CircleShape)
-                        .padding(4.dp),
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 28.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_app_logo),
-                        contentDescription = "三大课表",
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Text("三大课表", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                Text(
-                    "三峡大学课表 · 第三方开源工具（非官方）",
-                    fontSize = 12.sp,
-                    color = palette.textMuted,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "登录在三峡大学教务网页里完成。默认不保存密码；" +
-                        "开启下方「自动登录」后，学号密码会用 Android Keystore 加密保存在本机，" +
-                        "仅用于自动填充学校登录页。",
-                    fontSize = 12.5.sp,
-                    lineHeight = 19.sp,
-                    color = palette.textSecondary,
-                    textAlign = TextAlign.Center,
-                )
-                state.error?.let {
-                    Text(it, color = palette.danger, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                }
-                Button(
-                    onClick = { webOpen = true },
-                    enabled = !state.busy && !state.storageProblem,
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                ) {
-                    Text(if (state.busy) "正在同步…" else "打开教务登录", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-                if (onOpenOffline != null) {
-                    OutlinedButton(
-                        onClick = onOpenOffline,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(0.8.dp, palette.borderSubtle),
+                    Box(
+                        Modifier
+                            .size(84.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(0.8.dp, palette.borderSubtle, CircleShape)
+                            .padding(4.dp),
                     ) {
-                        Text("离线查看已保存课表", color = palette.textPrimary, fontWeight = FontWeight.Medium)
+                        Image(
+                            painter = painterResource(R.drawable.ic_app_logo),
+                            contentDescription = "三大课表",
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-                }
+                    Text("三大课表", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    Text(
+                        "三峡大学课表 · 第三方开源工具（非官方）",
+                        fontSize = 12.sp,
+                        color = palette.textMuted,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "登录在三峡大学教务网页里完成。默认不保存密码；" +
+                            "开启下方「自动登录」后，学号密码会用 Android Keystore 加密保存在本机，" +
+                            "仅用于自动填充学校登录页。",
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                    state.error?.let {
+                        Text(it, color = palette.danger, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    }
+                    GlassPillButton(
+                        onClick = { webOpen = true },
+                        enabled = !state.busy && !state.storageProblem,
+                        material = GlassButtonMaterial.Tinted,
+                        backdrop = loginBackdrop,
+                        tintColor = palette.accent,
+                        isLightTheme = !palette.isDark,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (state.busy) "正在同步…" else "打开教务登录", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    if (onOpenOffline != null) {
+                        GlassPillButton(
+                            onClick = onOpenOffline,
+                            material = GlassButtonMaterial.Clear,
+                            backdrop = loginBackdrop,
+                            contentColor = palette.textPrimary,
+                            isLightTheme = !palette.isDark,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("离线查看已保存课表", color = palette.textPrimary, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 AutoLoginCard(model)
                 Text(
                     "校外访问可能需要先连校园网或学校 WebVPN。",
@@ -1375,6 +1405,7 @@ private fun LoginPage(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1969,15 +2000,17 @@ private fun WeekTimeline(
                 val bottomPad = 8.dp
                 val totalHeight = (gridCanvasHeight - labelHeight - topPad - bottomPad).coerceAtLeast(120.dp)
                 val origin = topPad + labelHeight / 2
+                // 按需挂载：仅在拖动调课显示悬浮工具条时录制下方课表供玻璃采样
+                val gridBackdrop = rememberLayerBackdrop()
 
-                // 调整模式：顶部一条小工具条
+                // 调整模式：顶部一条玻璃悬浮工具条
                 adjusting?.let { a ->
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).zIndex(3f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.bgSurface,
-                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.5f)),
-                        shadowElevation = 6.dp,
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp)
+                            .zIndex(3f)
+                            .liquidGlassToolbar(gridBackdrop, palette),
                     ) {
                         Row(
                             Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
@@ -2123,7 +2156,7 @@ private fun WeekTimeline(
                     }
                 }
 
-                Box(scrollModifier) {
+                Box(if (adjusting != null) scrollModifier.layerBackdrop(gridBackdrop) else scrollModifier) {
 
                     Row(
                         Modifier

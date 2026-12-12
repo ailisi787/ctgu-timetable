@@ -1,5 +1,14 @@
 # 更新日志
 
+## v1.2.16
+
+- 按 `bilalgursen/liquid-glass` 的材质规范与弹簧物理参数优化应用 UI（基于 `kyant0:backdrop` 引擎实现）：
+  - 底部液态玻璃导航升级为双层彩色透镜（`tabsBackdrop` + `rememberCombinedBackdrop`），静止态锐利无色散、滑动与点击时开启强折射/色散及弹性缩放，消除重影。
+  - 成绩、空教室、考试与作业列表支持流经底栏后方产生真实玻璃折射；统一各页签顶部色晕衔接。
+  - 登录页主卡片、主操作按钮、课表拖动悬浮工具条与更新/同步弹窗升级为液态玻璃材质（`liquidGlassCard` / `liquidGlassToolbar` / `GlassPillButton` / `GlassDialogSurface`）。
+- 单元测试 68 个通过，模拟器覆盖安装冒烟通过。
+
+
 ## v1.2.15
 
 - 发布包迁移至非调试 R8 优化构建（保持 `cn.ctgu.timetable.debug` 包名与原签名，支持直接覆盖升级，APK 体积缩减约 85%）。

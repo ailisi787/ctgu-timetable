@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -166,12 +167,17 @@ private const val AUTO_NOTE_PREFIX = "自动识别"
  * 打开课程里的作业页面后自动识别带截止时间的作业并存到本地，无需手动导入。
  */
 @Composable
-internal fun HomeworkTab(modifier: Modifier = Modifier) {
+internal fun HomeworkTab(
+    bottomBarPadding: Dp = 16.dp,
+    onWebVisibleChanged: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val palette = LocalAppPalette.current
     val store = remember { HomeworkStore(context.applicationContext) }
     var items by remember { mutableStateOf(store.load()) }
     var showWeb by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showWeb) { onWebVisibleChanged(showWeb) }
     var importing by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
     var loggedIn by remember { mutableStateOf(false) }
@@ -372,7 +378,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     }
 
     if (showWeb) {
-        Column(modifier.fillMaxSize().background(palette.bgPage)) {
+        Column(modifier.fillMaxSize().background(palette.bgPage).padding(bottom = bottomBarPadding)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -572,7 +578,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     }
 
     // 清单视图
-    Column(modifier.fillMaxSize().background(palette.bgPage)) {
+    Column(modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -699,7 +705,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                 val finished = displayItems.filter { isFinishedHomework(it, nowTick) }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = bottomBarPadding),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(unfinished.size, key = { idx -> unfinished[idx].id }) { idx ->

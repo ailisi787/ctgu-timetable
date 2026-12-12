@@ -1,11 +1,11 @@
 {
-  "versionCode": 35,
-  "versionName": "1.2.15",
+  "versionCode": 36,
+  "versionName": "1.2.16",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "1.69 MB",
-  "changelog": "1. 发布包切换为非调试 R8 优化构建（包名与签名不变，体积缩减约 85%）\n2. 新增登录页「离线查看已保存课表」入口，重登前彻底清理旧教务 Cookie\n3. 修复预热状态并发竞争、空教室 403 重试失效与课程提醒编辑检测",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.15/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.15/ctgu-timetable-latest.apk",
+  "changelog": "1. 参照 liquid-glass 规范升级底部液态玻璃导航：双层彩色透镜、静止锐利无重影、拖动强折射与弹性回弹\n2. 成绩/空教室/考试/作业列表可流经底栏后方产生真实折射\n3. 登录卡片、主按钮、拖动工具条与弹窗升级为液态玻璃材质",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.16/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.16/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

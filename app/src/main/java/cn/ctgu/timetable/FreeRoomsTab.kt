@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.ctgu.timetable.school.BuildingOccupancyDay
@@ -71,6 +72,7 @@ internal fun FreeRoomsTab(
     onSelectBuilding: (String) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onRefresh: () -> Unit,
+    bottomBarPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAppPalette.current
@@ -92,12 +94,11 @@ internal fun FreeRoomsTab(
         else -> "${selectedDate.format(DateTimeFormatter.ofPattern("M.d"))} 周${"一二三四五六日"[selectedDate.dayOfWeek.value - 1]}"
     }
 
-    Column(modifier.fillMaxSize().background(palette.bgPage)) {
+    Column(modifier.fillMaxSize()) {
         // 标题
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.bgPage)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -247,6 +248,7 @@ internal fun FreeRoomsTab(
                     campusName = campus?.name.orEmpty(),
                     multCampus = campus?.id.isNullOrEmpty(),
                     onSelectBuilding = onSelectBuilding,
+                    bottomBarPadding = bottomBarPadding,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -310,7 +312,7 @@ internal fun FreeRoomsTab(
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = bottomBarPadding),
                     ) {
                         items(rooms.size, key = { idx -> "${rooms[idx].roomName}_$idx" }) { idx ->
                             RoomRow(rooms[idx])
@@ -400,6 +402,7 @@ private fun BuildingGrid(
     campusName: String,
     multCampus: Boolean,
     onSelectBuilding: (String) -> Unit,
+    bottomBarPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAppPalette.current
@@ -415,7 +418,7 @@ private fun BuildingGrid(
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 modifier = Modifier.widthIn(max = 960.dp).fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = bottomBarPadding),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {

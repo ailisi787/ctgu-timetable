@@ -64,11 +64,14 @@ fun LiquidBottomTabs(
     tabsCount: Int,
     modifier: Modifier = Modifier,
     isLightTheme: Boolean = !isSystemInDarkTheme(),
+    accentColor: Color = Color(0xFFCC785C),
     content: @Composable RowScope.() -> Unit
 ) {
     val containerColor =
-        if (isLightTheme) Color(0xFFFAF9F5).copy(0.55f)
-        else Color(0xFF1D1B18).copy(0.55f)
+        if (isLightTheme) Color(0xFFFAF9F5).copy(0.68f)
+        else Color(0xFF1D1B18).copy(0.58f)
+    val tabsBackdrop = rememberLayerBackdrop()
+    val dropletBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
 
     BoxWithConstraints(
         modifier,
@@ -152,18 +155,36 @@ fun LiquidBottomTabs(
                     effects = {
                         vibrancy()
                         blur(14f.dp.toPx())
-                        lens(30f.dp.toPx(), 30f.dp.toPx())
+                        lens(28f.dp.toPx(), 28f.dp.toPx())
                     },
-                    highlight = { Highlight.Default.copy(alpha = 0.35f) },
-                    shadow = { Shadow(alpha = 0.12f) },
+                    highlight = { Highlight.Default.copy(alpha = if (isLightTheme) 0.45f else 0.36f) },
+                    shadow = { Shadow(radius = 20.dp, alpha = if (isLightTheme) 0.10f else 0.24f) },
                     layerBlock = {
                         val progress = dampedDragAnimation.pressProgress
-                        val scale = lerp(1f, 1f + 16f.dp.toPx() / size.width, progress)
+                        val scale = lerp(1f, 1f + 12f.dp.toPx() / size.width, progress)
                         scaleX = scale
                         scaleY = scale
                     },
                     onDrawSurface = { drawRect(containerColor) }
                 )
+                .height(64f.dp)
+                .fillMaxWidth()
+                .padding(4f.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+
+        // 双层录制（对应 bilalgursen/liquid-glass GlassLens 前/后层着色）：
+        // 隐藏的强调色版本只进 tabsBackdrop，由悬浮液滴采样并裁剪到胶囊内，避免放大重影。
+        Row(
+            Modifier
+                .clearAndSetSemantics {}
+                .alpha(0f)
+                .layerBackdrop(tabsBackdrop)
+                .graphicsLayer {
+                    translationX = panelOffset
+                    colorFilter = ColorFilter.tint(accentColor)
+                }
                 .height(64f.dp)
                 .fillMaxWidth()
                 .padding(4f.dp),
@@ -181,37 +202,44 @@ fun LiquidBottomTabs(
                 }
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
-                    backdrop = backdrop,
+                    backdrop = dropletBackdrop,
                     shape = { CapsuleShape },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
+                        // 静止时柔和低折射无色散（对应 physics.ts restRefraction=6），滑动/按压时开启强折射与色散
+                        blur(0.2f.dp.toPx())
                         lens(
-                            16f.dp.toPx() * (0.25f + 0.75f * progress),
-                            20f.dp.toPx() * (0.25f + 0.75f * progress),
-                            chromaticAberration = true
+                            lerp(4f, 20f, progress).dp.toPx(),
+                            lerp(5f, 24f, progress).dp.toPx(),
+                            chromaticAberration = progress > 0.05f
                         )
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
-                        Highlight.Default.copy(alpha = 0.35f + 0.65f * progress)
+                        Highlight.Default.copy(alpha = lerp(0.46f, 0.92f, progress))
                     },
-                    shadow = { Shadow(alpha = 0.14f) },
-                    innerShadow = { InnerShadow(radius = 6f.dp, alpha = 0.10f) },
+                    shadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        Shadow(
+                            radius = lerp(10f, 18f, progress).dp,
+                            alpha = lerp(0.08f, 0.16f, progress),
+                        )
+                    },
+                    innerShadow = {
+                        val progress = dampedDragAnimation.pressProgress
+                        InnerShadow(radius = 6f.dp, alpha = lerp(0.05f, 0.12f, progress))
+                    },
                     layerBlock = {
-                        // 不要在长按时缩放液滴：缩放会把采样到的图标一起放大，
-                        // 和底栏原来的图标叠在一起就出现重影。
-                        scaleX = 1f
-                        scaleY = 1f
+                        // 双层录制后，液滴在移动期间可随 TRAVEL_W/H 轻微膨胀且无重影
+                        val progress = dampedDragAnimation.pressProgress
+                        scaleX = lerp(1f, 1.06f, progress)
+                        scaleY = lerp(1f, 1.14f, progress)
                     },
                     onDrawSurface = {
-                        // 液滴画在图标上方：半透明玻璃罩住当前图标，只有一份图标，不会再出重影
+                        val progress = dampedDragAnimation.pressProgress
                         drawRect(
-                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = 0.42f)
-                            else Color(0xFF1D1B18).copy(alpha = 0.48f)
-                        )
-                        drawRect(
-                            if (isLightTheme) Color.Black.copy(0.02f)
-                            else Color.White.copy(0.03f)
+                            if (isLightTheme) Color(0xFFFAF9F5).copy(alpha = lerp(0.09f, 0.03f, progress))
+                            else Color(0xFF282828).copy(alpha = lerp(0.12f, 0.05f, progress))
                         )
                     }
                 )

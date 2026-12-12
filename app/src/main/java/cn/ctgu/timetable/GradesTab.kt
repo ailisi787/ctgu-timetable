@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.ctgu.timetable.school.CourseGradeItem
@@ -54,6 +55,7 @@ internal fun GradesTab(
     loading: Boolean,
     error: String?,
     onRefresh: () -> Unit,
+    bottomBarPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAppPalette.current
@@ -76,7 +78,7 @@ internal fun GradesTab(
 
     val courseCount = displayedGroups.sumOf { it.lessons.size }
 
-    Column(modifier.fillMaxSize().background(palette.bgPage)) {
+    Column(modifier.fillMaxSize()) {
         // Header bar
         Row(
             modifier = Modifier
@@ -167,7 +169,7 @@ internal fun GradesTab(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         LazyColumn(
                             modifier = Modifier.widthIn(max = 920.dp).fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = bottomBarPadding),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item(key = "hero") {
