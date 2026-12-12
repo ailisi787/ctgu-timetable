@@ -136,4 +136,37 @@ class CtguProtocolTest {
             CtguProtocol.parseSafely { CtguProtocol.strictJson("<html>login</html>") }
         }
     }
+
+    @Test
+    fun roomMatrixUnwrapsSessionExpiredFromWorkerThreads() {
+        val transport = SchoolTransport { _, body ->
+            if (body.contains("KSJC=")) throw SchoolSessionExpired()
+            CtguProtocol.strictJson(
+                """{"code":"0","datas":{"cxkxjs":{"rows":[
+                    {"JASMC":"B1-107","XXXQDM":"01","XXXQDM_DISPLAY":"主校区","JXLDM":"B1","JXLDM_DISPLAY":"水电楼B1"}
+                ]}}}"""
+            )
+        }
+        val api = SchoolApi(CtguSession("JSESSIONID=1", "test"), transport)
+        assertThrows(SchoolSessionExpired::class.java) {
+            api.roomMatrix("2026-12-12", "01", "B1")
+        }
+    }
+
+    @Test
+    fun roomMatrixUnwrapsSecurityFailureFromWorkerThreads() {
+        val transport = SchoolTransport { _, body ->
+            if (body.contains("KSJC=3")) throw SchoolFailure("学校安全校验未通过（HTTP 403）")
+            CtguProtocol.strictJson(
+                """{"code":"0","datas":{"cxkxjs":{"rows":[
+                    {"JASMC":"B1-107","XXXQDM":"01","XXXQDM_DISPLAY":"主校区","JXLDM":"B1","JXLDM_DISPLAY":"水电楼B1"}
+                ]}}}"""
+            )
+        }
+        val api = SchoolApi(CtguSession("JSESSIONID=1", "test"), transport)
+        val err = assertThrows(SchoolFailure::class.java) {
+            api.roomMatrix("2026-12-12", "01", "B1")
+        }
+        assertTrue(err.message!!.contains("403"))
+    }
 }

@@ -295,7 +295,15 @@ internal fun FreeRoomsTab(
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
 
-                if (rooms.isEmpty()) {
+                if (loading && rooms.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), color = palette.accent, strokeWidth = 2.5.dp)
+                            Spacer(Modifier.height(10.dp))
+                            Text("正在查询教室占用…", fontSize = 13.sp, color = palette.textSecondary)
+                        }
+                    }
+                } else if (rooms.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text("当天没有教室占用数据", fontSize = 13.sp, color = palette.textMuted)
                     }

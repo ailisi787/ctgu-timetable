@@ -89,16 +89,11 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private val store = LocalTimetableStore(TimetableDatabase.get(application).timetable())
     // Only the worker accesses the cookie. UI state never contains it.
     @Volatile private var session: CtguSession? = null
-    // 隐藏预热 WebView 最近加载完成的页面（主线程写、工作线程读）
-    @Volatile private var warmupPageUrl: String? = null
-    // 最近一次「加载完成」的页面；onPageStarted 只更新 warmupPageUrl，不代表加载完成
-    @Volatile private var warmupPageFinished: String? = null
-    // 预热页主文档加载失败（网络问题），不能当成「登录态还有效」
-    @Volatile private var warmupPageError: String? = null
-    // 每次重新挂载预热页都换一个代号，旧 WebView 迟到的回调直接丢弃
-    private val warmupGeneration = java.util.concurrent.atomic.AtomicLong(0)
-    // 静默续期进行中：外部（onResume / 10 分钟保活）不要重建 WebView
+    // 隐藏预热 WebView 状态（generation 与页面 URL/错误原子更新）
+    private val warmup = WarmupTracker()
+    // 静默续期 / 模块预热重试进行中：外部（onResume / 10 分钟保活）不要重建 WebView
     @Volatile private var renewing = false
+    @Volatile private var warmingUp = false
     private var schoolTermId: String? = null
     private var allRooms: List<FreeRoom> = emptyList()
     private var matrixRooms: List<FreeRoom> = emptyList()
@@ -205,10 +200,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 会话失效后重新走网页登录：直接打开登录网页，CAS 会自动回填登录态。 */
+    /** 会话失效后重新走网页登录：先清旧教务 Cookie，再打开登录网页，CAS 会自动回填登录态。 */
     fun relogin() {
-        state = state.copy(openLoginWeb = true)
-        logoutInternal(clearCredentials = false)
+        logoutInternal(clearCredentials = false, openWebAfter = true)
     }
 
     fun consumeOpenLoginWeb() {
@@ -280,9 +274,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun logoutInternal(clearCredentials: Boolean) {
+    private fun logoutInternal(clearCredentials: Boolean, openWebAfter: Boolean = false) {
         pendingBackup = null
         WeeklySync.cancel(getApplication())
+        if (clearCredentials) SessionKeepAlive.cancel(getApplication())
         val ticket = epoch.invalidate()
         // 先在主线程清掉内存会话和加密 Cookie：清理若排在长网络任务后面，
         // 进程被杀时会把登录态留在本机。
@@ -296,7 +291,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
         val firstClear = runCatching { vault.clear() }.isSuccess
         state = state.copy(
-            busy = true, signedIn = false, status = "正在退出登录…", error = null, syncNotice = null,
+            busy = true, signedIn = false,
+            status = if (openWebAfter) "正在准备登录…" else "正在退出登录…",
+            error = null, syncNotice = null,
             businesses = emptyList(), backupPreview = null, syncReview = null, termPrompt = null,
             gradeReport = null, gradesLoading = false, gradesError = null,
             campuses = emptyList(), selectedCampusId = "", selectedBuildingId = "",
@@ -304,7 +301,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null,
             autoLogin = if (clearCredentials) false else state.autoLogin,
             credentialsSaved = if (clearCredentials) false else state.credentialsSaved,
-            openLoginWeb = if (clearCredentials) false else state.openLoginWeb,
+            openLoginWeb = false,
         )
         worker.execute {
             try {
@@ -317,9 +314,23 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 allRooms = emptyList()
                 matrixRooms = emptyList()
-                publish(ticket) { it.copy(busy = false, vaultProblem = false, status = "已退出登录，本地课表保留。") }
+                publish(ticket) {
+                    it.copy(
+                        busy = false,
+                        vaultProblem = false,
+                        openLoginWeb = openWebAfter && !clearCredentials,
+                        status = if (openWebAfter) "请完成教务登录。" else "已退出登录，本地课表保留。",
+                    )
+                }
             } catch (_: Exception) {
-                publish(ticket) { it.copy(busy = false, vaultProblem = true, error = "退出未完成，请再试一次。") }
+                publish(ticket) {
+                    it.copy(
+                        busy = false,
+                        vaultProblem = true,
+                        openLoginWeb = openWebAfter && !clearCredentials,
+                        error = if (openWebAfter) null else "退出未完成，请再试一次。",
+                    )
+                }
             }
         }
     }
@@ -554,13 +565,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 重新加载隐藏的教务模块页，刷新 WAF 的 _WEU Cookie；会话过期时也会借机静默重登。 */
     fun warmupSession(url: String = CTGU_WARMUP_URL) {
-        // 续期自己会挂载并等待 WebView，这时重建会打断 CAS 回跳
-        if (renewing) return
+        // 续期或模块重试正在等待 WebView，这时重建会打断 CAS 回跳或切走目标模块页
+        if (renewing || warmingUp) return
         if (state.signedIn && !state.storageProblem) {
-            val generation = warmupGeneration.incrementAndGet()
-            warmupPageUrl = null
-            warmupPageFinished = null
-            warmupPageError = null
+            val generation = warmup.begin()
             state = state.copy(warmupTick = generation, warmupUrl = url)
         }
     }
@@ -571,21 +579,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
      * 让后台同步和下次启动都用上有效会话。
      */
     fun onWarmupPageStarted(generation: Long, url: String?) {
-        if (generation != warmupGeneration.get()) return
-        // 一开始导航就说明已经离开上一页，避免把「正在从登录页跳走」误判成密码页
-        warmupPageUrl = url
-        warmupPageFinished = null
+        warmup.onStarted(generation, url)
     }
 
     fun onWarmupPageFinished(generation: Long, url: String?) {
-        if (generation != warmupGeneration.get()) return
-        // 注意：加载失败时 WebView 也会回调 onPageFinished，所以这里不能清掉失败标记；
-        // 失败标记只在下一次 warmupSession / 静默续期开始时重置。
-        warmupPageUrl = url
-        warmupPageFinished = url
+        if (!warmup.onFinished(generation, url)) return
         // 加载失败的页面也会回调 onPageFinished，这时 Cookie 可能是残缺的，不要覆盖保险箱。
         // 普通预热没有接口验证兜底，要求同时具备 JSESSIONID 与 _WEU 才保存。
-        if (url != null && warmupPageError == null && SilentRenewal.isJwappPage(url)) {
+        val snap = warmup.snapshot()
+        if (url != null && snap.error == null && SilentRenewal.isJwappPage(url)) {
             val ticket = epoch.current()
             worker.execute { adoptLiveCookie(ticket, requireWaf = true) }
         }
@@ -593,10 +595,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 预热页主文档加载失败：多半是断网，不能据此判定登录失效。 */
     fun onWarmupPageFailed(generation: Long, url: String?) {
-        if (generation != warmupGeneration.get()) return
-        warmupPageUrl = null
-        warmupPageFinished = null
-        warmupPageError = url ?: "load-failed"
+        warmup.onFailed(generation, url)
     }
 
     fun checkAutomaticSync() {
@@ -748,10 +747,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private fun runRenewal(ticket: Long, warmupUrl: String, timeoutMs: Long): RenewOutcome {
         val renewal = SilentRenewal(
             load = {
-                val generation = warmupGeneration.incrementAndGet()
-                warmupPageUrl = null
-                warmupPageFinished = null
-                warmupPageError = null
+                val generation = warmup.begin()
                 publish(ticket) { ui ->
                     // 期间如果又挂载了更新的预热页，不要用旧代号把它顶回去
                     if (generation < ui.warmupTick) ui
@@ -759,8 +755,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 }
             },
             currentCookie = ::liveCookie,
-            loadedPage = { warmupPageUrl },
-            loadError = { warmupPageError },
+            loadedPage = { warmup.snapshot().startedUrl },
+            loadError = { warmup.snapshot().error },
             verifySession = ::verifySession,
             adoptCookie = { adoptLiveCookie(ticket) != null },
             checkAlive = { epoch.check(ticket) },
@@ -773,12 +769,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
      * 之前固定 sleep 4 秒，校园网慢时页面还没跑完 WAF 脚本就去重试，
      * 会一直 401/403，最后被误报成「登录已过期」。
      */
-    private fun waitForWarmup(ticket: Long, timeoutMs: Long = 9_000): Boolean {
+    private fun waitForWarmup(ticket: Long, expectedGeneration: Long, timeoutMs: Long = 9_000): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             epoch.check(ticket)
-            if (warmupPageError != null) return false
-            val page = warmupPageFinished
+            val snap = warmup.snapshot()
+            if (snap.generation != expectedGeneration) return false
+            if (snap.error != null) return false
+            val page = snap.finishedUrl
             if (page != null && SilentRenewal.isJwappPage(page)) {
                 // 页面刚 finish，WAF 的 _WEU 可能还要等页面脚本跑一下
                 Thread.sleep(1_200)
@@ -789,7 +787,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         return false
     }
 
-    /** 遇到安全校验失败时：重挂对应模块的隐藏网页预热，最多重试两次。 */
+    /** 遇到安全校验失败时：重挂对应模块的隐藏网页预热，最多重试三次。 */
     private fun <T> retryAfterWarmup(ticket: Long, warmupUrl: String, block: (CtguSession) -> T): T {
         // 一次请求最多触发一次静默重登，避免登录态真的失效时反复等待
         var renewed = false
@@ -806,59 +804,33 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: Exception) {
             if (e is SchoolSessionExpired) throw e
             if (!isSecurityFailure(e)) throw e
-            // 第一次：预热后重试
-            warmupPageUrl = null
-            warmupPageFinished = null
-            warmupPageError = null
-            var generation = warmupGeneration.incrementAndGet()
-            publish(ticket) { ui ->
-                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
-            }
-            waitForWarmup(ticket)
-            epoch.check(ticket)
+            warmingUp = true
             try {
-                return attempt()
-            } catch (retry: Exception) {
-                if (!isSecurityFailure(retry)) throw retry
-            }
-            // 第二次：WAF 有时要两次刷新才放行，再试一次
-            warmupPageUrl = null
-            warmupPageFinished = null
-            warmupPageError = null
-            generation = warmupGeneration.incrementAndGet()
-            publish(ticket) { ui ->
-                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
-            }
-            waitForWarmup(ticket)
-            epoch.check(ticket)
-            try {
-                return attempt()
-            } catch (retry: Exception) {
-                if (!isSecurityFailure(retry)) throw retry
-            }
-            // 第三次：再加载一次模块页，给 WAF 和 CAS 最后一次机会
-            warmupPageUrl = null
-            warmupPageFinished = null
-            warmupPageError = null
-            generation = warmupGeneration.incrementAndGet()
-            publish(ticket) { ui ->
-                if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
-            }
-            waitForWarmup(ticket)
-            epoch.check(ticket)
-            try {
-                return attempt()
-            } catch (retry: Exception) {
-                // 仍然失败也不要清登录态：保留会话让用户稍后重试。
-                // 这不一定是登录过期，更多是 WAF / 校外网络问题，提示清楚一点。
-                if (isSecurityFailure(retry)) {
-                    throw SchoolFailure(
-                        "教务系统拒绝了本次访问（安全校验未通过）。" +
-                            "校外请先连校园网或学校 WebVPN；校内可以重试或重新登录。登录状态已保留。"
-                    )
+                for (attemptIndex in 0 until 3) {
+                    val generation = warmup.begin()
+                    publish(ticket) { ui ->
+                        if (generation < ui.warmupTick) ui else ui.copy(warmupTick = generation, warmupUrl = warmupUrl)
+                    }
+                    waitForWarmup(ticket, generation)
+                    epoch.check(ticket)
+                    try {
+                        return attempt()
+                    } catch (retry: Exception) {
+                        if (!isSecurityFailure(retry)) throw retry
+                        if (attemptIndex == 2) {
+                            // 仍然失败也不要清登录态：保留会话让用户稍后重试。
+                            // 这不一定是登录过期，更多是 WAF / 校外网络问题，提示清楚一点。
+                            throw SchoolFailure(
+                                "教务系统拒绝了本次访问（安全校验未通过）。" +
+                                    "校外请先连校园网或学校 WebVPN；校内可以重试或重新登录。登录状态已保留。"
+                            )
+                        }
+                    }
                 }
-                throw retry
+            } finally {
+                warmingUp = false
             }
+            error("unreachable")
         }
     }
 
@@ -894,12 +866,16 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 // 只拉一次全量教室清单，用于构建校区/教学楼；具体节次占用按楼栋再查
                 allRooms = retryAfterWarmup(ticket, CTGU_ROOM_WARMUP_URL) { SchoolApi(it).roomCatalog(date.toString()) }
                 matrixRooms = emptyList()
+                val hasBuilding = keepBuilding.isNotBlank() && seq == roomRequestSeq
                 publish(ticket) { ui ->
                     // 快速切日期时，旧的查询结果直接丢弃，只应用最后一次
                     if (seq != roomRequestSeq) ui
-                    else applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null), date)
+                    else applyRoomSelection(
+                        ui.copy(freeRoomsLoading = hasBuilding, freeRoomsError = null),
+                        date,
+                    )
                 }
-                if (keepBuilding.isNotBlank() && seq == roomRequestSeq) {
+                if (hasBuilding) {
                     loadMatrix(ticket, active, date, keepBuilding, seq)
                 }
             } catch (e: Exception) {
@@ -1198,12 +1174,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             else "本次操作未完成，请重试。原有课表已保留。"
         approve(ticket, message)
         val needsWarmup = message.contains("401") || message.contains("403") || message.contains("安全校验")
-        if (needsWarmup) {
-            warmupPageUrl = null
-            warmupPageFinished = null
-            warmupPageError = null
-        }
-        val generation = if (needsWarmup) warmupGeneration.incrementAndGet() else null
+        val generation = if (needsWarmup) warmup.begin() else null
         publish(ticket) {
             it.copy(busy = false, error = message, status = "本次操作失败，本地课表保留。",
                 warmupTick = generation?.let { g -> maxOf(g, it.warmupTick) } ?: it.warmupTick)

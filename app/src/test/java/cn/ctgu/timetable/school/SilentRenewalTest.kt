@@ -176,4 +176,33 @@ class SilentRenewalTest {
         assertFalse(SilentRenewal.isJwappPage(casLogin))
         assertFalse(SilentRenewal.isJwappPage("https://example.com/jwxt.ctgu.edu.cn"))
     }
+
+    @Test fun warmupTrackerIgnoresStaleGenerationCallbacks() {
+        val tracker = WarmupTracker()
+        val g1 = tracker.begin()
+        val g2 = tracker.begin()
+        tracker.onStarted(g1, wdkb)
+        assertFalse(tracker.onFinished(g1, wdkb))
+        tracker.onFailed(g1, "err")
+        val snap = tracker.snapshot()
+        assertEquals(g2, snap.generation)
+        assertNull(snap.startedUrl)
+        assertNull(snap.finishedUrl)
+        assertNull(snap.error)
+    }
+
+    @Test fun warmupTrackerRecordsCurrentGenerationLifecycle() {
+        val tracker = WarmupTracker()
+        val g1 = tracker.begin()
+        tracker.onStarted(g1, casLogin)
+        assertEquals(casLogin, tracker.snapshot().startedUrl)
+        assertNull(tracker.snapshot().finishedUrl)
+        assertTrue(tracker.onFinished(g1, wdkb))
+        assertEquals(wdkb, tracker.snapshot().finishedUrl)
+        val g2 = tracker.begin()
+        assertEquals(g2, tracker.snapshot().generation)
+        assertNull(tracker.snapshot().finishedUrl)
+        tracker.onFailed(g2, "net::ERR_TIMED_OUT")
+        assertEquals("net::ERR_TIMED_OUT", tracker.snapshot().error)
+    }
 }

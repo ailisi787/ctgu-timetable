@@ -31,6 +31,10 @@ internal object SessionKeepAlive {
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
     }
+
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(NAME)
+    }
 }
 
 class SessionKeepAliveWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {

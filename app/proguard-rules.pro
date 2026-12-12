@@ -10,3 +10,6 @@
 # Keep ViewModel and WorkManager workers instantiated via reflection
 -keep class cn.ctgu.timetable.school.SchoolViewModel { *; }
 -keep class cn.ctgu.timetable.school.WeeklySyncWorker { *; }
+-keep class cn.ctgu.timetable.school.SessionKeepAliveWorker { *; }
+-keep class cn.ctgu.timetable.YuketangSyncWorker { *; }
+-keep class cn.ctgu.timetable.CourseReminderWorker { *; }

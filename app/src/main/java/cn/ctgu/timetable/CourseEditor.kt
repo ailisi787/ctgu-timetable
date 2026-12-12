@@ -58,7 +58,12 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
     var timePicker by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> remind = granted }
+    ) { granted ->
+        remind = granted
+        if (!granted) {
+            error = "未授予通知权限，无法开启课前提醒。可在系统设置中开启通知权限。"
+        }
+    }
     fun setRemind(on: Boolean) {
         if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -68,7 +73,7 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
     }
     val dirty = name != (original?.name ?: "") || teacher != (original?.teachers?.joinToString("、") ?: "") ||
         notes != (original?.notes ?: "") || remind != (original?.remind ?: false) ||
-        slots != listOf(initialSlot)
+        remindMinutes != (original?.remindMinutes ?: 15) || slots != listOf(initialSlot)
     val close = { if (!busy) { if (dirty) discard = true else onDismiss() } }
     fun submit(delete: Boolean = false) {
         error = null

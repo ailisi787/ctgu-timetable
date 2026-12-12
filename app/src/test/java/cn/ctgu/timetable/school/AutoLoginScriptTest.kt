@@ -21,4 +21,17 @@ class AutoLoginScriptTest {
         assertTrue(script.contains("p@ss\\\"word\\\\x"))
         assertFalse(script.contains("p@ss\"word\\x"))
     }
+
+    @Test fun allowedHostRejectsSuffixBypassAndAllowsSubdomains() {
+        assertTrue(isAllowedHost("jwxt.ctgu.edu.cn", "ctgu.edu.cn"))
+        assertTrue(isAllowedHost("ids.ctgu.edu.cn.", "ctgu.edu.cn"))
+        assertTrue(isAllowedHost("CTGU.EDU.CN", "ctgu.edu.cn"))
+        assertFalse(isAllowedHost("evilctgu.edu.cn", "ctgu.edu.cn"))
+        assertFalse(isAllowedHost("ctgu.edu.cn.evil.com", "ctgu.edu.cn"))
+        assertFalse(isAllowedHost(null, "ctgu.edu.cn"))
+        assertFalse(isAllowedHost("", "ctgu.edu.cn"))
+
+        assertTrue(isAllowedHost("changjiang.yuketang.cn", "yuketang.cn", "xuetangx.com"))
+        assertFalse(isAllowedHost("fakeyuketang.cn", "yuketang.cn", "xuetangx.com"))
+    }
 }

@@ -13,8 +13,8 @@ android {
         applicationId = "cn.ctgu.timetable"
         minSdk = 26
         targetSdk = 37
-        versionCode = 34
-        versionName = "1.2.14"
+        versionCode = 35
+        versionName = "1.2.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -34,6 +34,22 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+        }
+        create("pub") {
+            // 对外公开安装包：保持 .debug 包名与 debug 签名以便老用户直接覆盖升级，
+            // 同时关闭调试并开启 R8 混淆与资源裁剪，缩小体积并提升流畅度与安全性。
+            applicationIdSuffix = ".debug"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isDebuggable = false

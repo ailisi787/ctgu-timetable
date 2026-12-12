@@ -135,3 +135,48 @@ internal class SilentRenewal(
                 (url.startsWith(CTGU_BASE_URL) || url.startsWith("https://$CTGU_HOST", ignoreCase = true))
     }
 }
+
+/**
+ * 隐藏预热 WebView 的状态跟踪（主线程写回调，工作线程轮询）。
+ * generation 与页面 URL/错误在同一把锁下原子更新，避免旧页面迟到的
+ * onPageFinished 覆盖新发起的预热请求。
+ */
+internal class WarmupTracker {
+    data class Snapshot(
+        val generation: Long,
+        val startedUrl: String?,
+        val finishedUrl: String?,
+        val error: String?,
+    )
+
+    private var state = Snapshot(generation = 0L, startedUrl = null, finishedUrl = null, error = null)
+
+    @Synchronized
+    fun begin(): Long {
+        val next = state.generation + 1
+        state = Snapshot(generation = next, startedUrl = null, finishedUrl = null, error = null)
+        return next
+    }
+
+    @Synchronized
+    fun onStarted(generation: Long, url: String?) {
+        if (generation != state.generation) return
+        state = state.copy(startedUrl = url, finishedUrl = null)
+    }
+
+    @Synchronized
+    fun onFinished(generation: Long, url: String?): Boolean {
+        if (generation != state.generation) return false
+        state = state.copy(startedUrl = url, finishedUrl = url)
+        return true
+    }
+
+    @Synchronized
+    fun onFailed(generation: Long, url: String?) {
+        if (generation != state.generation) return
+        state = state.copy(startedUrl = null, finishedUrl = null, error = url ?: "load-failed")
+    }
+
+    @Synchronized
+    fun snapshot(): Snapshot = state
+}

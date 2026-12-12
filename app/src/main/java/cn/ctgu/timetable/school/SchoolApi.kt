@@ -149,11 +149,10 @@ class SchoolApi(
             }
         }
         // 学校返回的周次可能超过默认 20 周，按实际周数扩展学期，避免校验把课表判为越界。
-        val maxWeek = if (changesRoot != null) CtguProtocol.maxWeek(coursesRoot, changesRoot)
-            else CtguProtocol.maxWeek(coursesRoot)
+        val maxWeek = CtguProtocol.maxWeek(coursesRoot, changesRoot)
         val effective = if (maxWeek > term.weekCount) CtguProtocol.semesterOf(term.id, term.start, maxWeek) else term
         val base = CtguProtocol.timetable(coursesRoot, effective)
-        val courses = if (changesRoot != null) CtguProtocol.applyChanges(base, changesRoot, effective) else base
+        val courses = CtguProtocol.applyChanges(base, changesRoot, effective)
         return SemesterDownload(
             BusinessType(BUSINESS_ID, BUSINESS_NAME),
             effective,
@@ -239,7 +238,13 @@ class SchoolApi(
                     ).map { it.roomName }.toSet()
                 }
             }
-            futures.map { (section, future) -> section to future.get() }
+            futures.map { (section, future) ->
+                try {
+                    section to future.get()
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    throw (e.cause ?: e)
+                }
+            }
         } finally {
             pool.shutdownNow()
         }

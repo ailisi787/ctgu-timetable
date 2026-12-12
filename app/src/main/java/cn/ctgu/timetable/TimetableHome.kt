@@ -76,6 +76,7 @@ import androidx.compose.ui.zIndex
 import cn.ctgu.timetable.school.CTGU_COOKIE_URL
 import cn.ctgu.timetable.school.CTGU_LOGIN_URL
 import cn.ctgu.timetable.school.CTGU_WARMUP_URL
+import cn.ctgu.timetable.school.isAllowedHost
 import cn.ctgu.timetable.school.isAutoFillPage
 import cn.ctgu.timetable.school.CtguProtocol
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -108,10 +109,25 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 
 private val MIN_COMFORT_GRID_HEIGHT = 500.dp
 private val SCROLL_COMFORT_GRID_HEIGHT = 540.dp
+private val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+private val SHORT_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M.d")
+private val BACKUP_FILE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+private val BACKUP_DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private val HOUR_LABELS: List<String> = (0 until 15).map { "%02d:00".format(it + 8) }
+private val SECTION_TOP_FRACS: FloatArray = FloatArray(CtguProtocol.PERIOD_COUNT) { idx ->
+    timelineFraction(CtguProtocol.periodStart(idx + 1).toSecondOfDay() / 60 - 480)
+}
+private val SECTION_BOTTOM_FRACS: FloatArray = FloatArray(CtguProtocol.PERIOD_COUNT) { idx ->
+    timelineFraction(CtguProtocol.periodEnd(idx + 1).toSecondOfDay() / 60 - 480)
+}
+private val HOUR_FRACS: FloatArray = FloatArray(15) { hour ->
+    timelineFraction(hour * 60)
+}
 
 @Composable
 fun TimetableHome(model: SchoolViewModel) {
     var standaloneHomework by rememberSaveable { mutableStateOf(false) }
+    var offlineViewing by rememberSaveable { mutableStateOf(false) }
     if (standaloneHomework) {
         TimetableTheme("system") {
             androidx.compose.material3.Surface(
@@ -137,23 +153,37 @@ fun TimetableHome(model: SchoolViewModel) {
     val prefs = LocalContext.current.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     var mode by rememberSaveable { mutableStateOf(prefs.getString("mode", "system") ?: "system") }
     val state = model.state
+    LaunchedEffect(state.signedIn, state.stored != null) {
+        if (state.signedIn || state.stored == null) offlineViewing = false
+    }
     val updateController = rememberAppUpdateController()
     TimetableTheme(mode) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
                 if (!state.initialized) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                } else AnimatedContent(targetState = state.signedIn, transitionSpec = {
-                    val direction = if (targetState) AnimatedContentTransitionScope.SlideDirection.Left else AnimatedContentTransitionScope.SlideDirection.Right
-                    slideIntoContainer(direction, tween(300)) togetherWith slideOutOfContainer(direction, tween(300))
-                }, label = "accountNavigation") { signedIn ->
-                    if (signedIn) SignedInWorkspace(model, mode, updateController) { value ->
+                } else AnimatedContent(
+                    targetState = state.signedIn || (offlineViewing && state.stored != null),
+                    transitionSpec = {
+                        val direction = if (targetState) AnimatedContentTransitionScope.SlideDirection.Left else AnimatedContentTransitionScope.SlideDirection.Right
+                        slideIntoContainer(direction, tween(300)) togetherWith slideOutOfContainer(direction, tween(300))
+                    },
+                    label = "accountNavigation",
+                ) { showingWorkspace ->
+                    if (showingWorkspace) SignedInWorkspace(
+                        model = model,
+                        mode = mode,
+                        updateController = updateController,
+                        offlineMode = !state.signedIn,
+                        onExitOffline = { offlineViewing = false },
+                    ) { value ->
                         mode = value
                         prefs.edit().putString("mode", value).apply()
                     } else LoginPage(
                         model = model,
                         updateController = updateController,
                         onOpenHomework = { standaloneHomework = true },
+                        onOpenOffline = if (state.stored != null) { { offlineViewing = true } } else null,
                     )
                 }
                 AppUpdateOverlays(updateController)
@@ -180,6 +210,8 @@ private fun SignedInWorkspace(
     model: SchoolViewModel,
     mode: String,
     updateController: AppUpdateController,
+    offlineMode: Boolean = false,
+    onExitOffline: () -> Unit = {},
     changeMode: (String) -> Unit,
 ) {
     val palette = LocalAppPalette.current
@@ -195,7 +227,6 @@ private fun SignedInWorkspace(
     var editCourse by remember { mutableStateOf<SchoolCourse?>(null) }
     var initialCourse by remember { mutableStateOf<SchoolCourse?>(null) }
     var detail by remember { mutableStateOf<SchoolCourse?>(null) }
-    var now by remember { mutableStateOf(ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))) }
 
     val state = model.state
     val semester = state.stored?.download?.semester
@@ -212,7 +243,8 @@ private fun SignedInWorkspace(
     val scope = rememberCoroutineScope()
 
     // Lazy load campus tabs when selected
-    LaunchedEffect(activeTab) {
+    LaunchedEffect(activeTab, state.signedIn) {
+        if (!state.signedIn) return@LaunchedEffect
         when (activeTab) {
             AppTab.GRADES -> model.loadGrades(force = false)
             AppTab.FREE_ROOMS -> model.loadCampusAndRooms(force = false)
@@ -227,12 +259,6 @@ private fun SignedInWorkspace(
     }
     LaunchedEffect(pager, semester?.id) {
         snapshotFlow { pager.settledPage }.distinctUntilChanged().collect { model.readWeek(it + 1) }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))
-            delay(30_000)
-        }
     }
     LaunchedEffect(state.syncNotice) {
         state.syncNotice?.let { (_, error) ->
@@ -258,6 +284,9 @@ private fun SignedInWorkspace(
         BackHandler(settings) { settings = false }
         BackHandler(!settings && !editing && activeTab != AppTab.TIMETABLE) {
             activeTabName = AppTab.TIMETABLE.name
+        }
+        BackHandler(offlineMode && !settings && !editing && activeTab == AppTab.TIMETABLE) {
+            onExitOffline()
         }
 
         AnimatedContent(
@@ -304,25 +333,56 @@ private fun SignedInWorkspace(
                                     onRecalibrate = { settings = false; model.recalibrateCurrentTerm() },
                                     onChangeMode = changeMode,
                                     onExportBackup = {
-                                        exportBackup.launch("三大课表备份-${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.json")
+                                        exportBackup.launch("三大课表备份-${ZonedDateTime.now().format(BACKUP_FILE_FMT)}.json")
                                     },
                                     onRestoreBackup = {
                                         restoreBackup.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
                                     },
                                     onOpenPortal = openPortal,
+                                    onLogin = if (offlineMode) onExitOffline else null,
                                     onLogout = { model.logout(); settings = false },
                                 )
                             } else {
-                                Box(Modifier.fillMaxSize()) {
+                                Column(Modifier.fillMaxSize()) {
+                                    if (offlineMode) {
+                                        Surface(
+                                            color = palette.accentSoft,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    "离线浏览 · 仅显示本机保存的课表",
+                                                    fontSize = 11.5.sp,
+                                                    color = palette.textSecondary,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    "登录教务",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.accent,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { onExitOffline() }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
+                                    }
+                                    Box(Modifier.weight(1f).fillMaxWidth()) {
                                     when (activeTab) {
                                         AppTab.TIMETABLE -> {
                                             TimetableTabContent(
                                                 model = model,
                                                 pager = pager,
-                                                now = now,
                                                 hasAvailableUpdate = updateController.availableUpdate != null,
                                                 onChooseWeek = { chooseWeek = true },
                                                 onGoToWeek = goToWeek,
+                                                onSyncClick = { if (state.signedIn) model.readCurrent() else onExitOffline() },
                                                 onAddCourse = { editCourse = null; initialCourse = null; editing = true },
                                                 onOpenSettings = { settings = true },
                                                 onAdjust = { course, date, start, end ->
@@ -359,7 +419,7 @@ private fun SignedInWorkspace(
                                                 report = state.gradeReport,
                                                 loading = state.gradesLoading,
                                                 error = state.gradesError,
-                                                onRefresh = { model.loadGrades(force = true) },
+                                                onRefresh = { if (state.signedIn) model.loadGrades(force = true) else onExitOffline() },
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
@@ -375,7 +435,7 @@ private fun SignedInWorkspace(
                                                 onSelectCampus = model::selectCampus,
                                                 onSelectBuilding = model::selectBuilding,
                                                 onSelectDate = model::selectFreeRoomDate,
-                                                onRefresh = { model.loadCampusAndRooms(force = true) },
+                                                onRefresh = { if (state.signedIn) model.loadCampusAndRooms(force = true) else onExitOffline() },
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
@@ -386,14 +446,15 @@ private fun SignedInWorkspace(
                                                 loading = state.examsLoading,
                                                 error = state.examsError,
                                                 semesterLabel = semester?.label.orEmpty(),
-                                                onRefresh = { model.loadExamTasks(force = true) },
-                                                onRelogin = { model.relogin() },
+                                                onRefresh = { if (state.signedIn) model.loadExamTasks(force = true) else onExitOffline() },
+                                                onRelogin = { if (state.signedIn) model.relogin() else onExitOffline() },
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
                                         }
                                         AppTab.HOMEWORK -> {
                                             HomeworkTab(modifier = Modifier.fillMaxSize().zIndex(2f))
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -570,12 +631,13 @@ private fun SignedInWorkspace(
             )
         }
 
+        var displayedReview by remember { mutableStateOf(state.syncReview) }
+        if (state.syncReview != null) displayedReview = state.syncReview
         AnimatedVisibility(
             visible = state.syncReview != null,
             enter = slideInHorizontally(tween(300)) { it },
             exit = slideOutHorizontally(tween(300)) { it },
         ) {
-            val displayedReview = remember { state.syncReview }
             displayedReview?.let { review ->
                 SyncReviewPage(review, state.busy, model::cancelSyncReview, model::confirmSyncReview)
             }
@@ -638,8 +700,8 @@ private fun SignedInWorkspace(
                         Text(
                             "备份时间：${
                                 Instant.ofEpochMilli(backup.createdAt)
-                                    .atZone(ZoneId.of("Asia/Shanghai"))
-                                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                                    .atZone(SHANGHAI_ZONE)
+                                    .format(BACKUP_DISPLAY_FMT)
                             }",
                         )
                         Text("${backup.semesters.size} 个学期 · ${backup.courses} 次上课")
@@ -676,7 +738,7 @@ private fun SignedInWorkspace(
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
-                            semester?.weekAt(now.toLocalDate())?.let(goToWeek)
+                            semester?.weekAt(LocalDate.now(SHANGHAI_ZONE))?.let(goToWeek)
                             chooseWeek = false
                         }) { Text("回到本周") }
                         FilledTonalButton(onClick = { chooseWeek = false }) { Text("关闭") }
@@ -786,10 +848,10 @@ private fun SignedInWorkspace(
 private fun TimetableTabContent(
     model: SchoolViewModel,
     pager: androidx.compose.foundation.pager.PagerState,
-    now: ZonedDateTime,
     hasAvailableUpdate: Boolean,
     onChooseWeek: () -> Unit,
     onGoToWeek: (Int) -> Unit,
+    onSyncClick: () -> Unit,
     onAddCourse: () -> Unit,
     onAddAt: (LocalDate, LocalTime, LocalTime) -> Unit,
     onAdjust: (SchoolCourse, LocalDate, LocalTime, LocalTime) -> Unit,
@@ -802,6 +864,13 @@ private fun TimetableTabContent(
     val state = model.state
     val semester = state.stored?.download?.semester
     val preview = state.stored?.week((pager.settledPage + 1).coerceAtMost(semester?.weekCount ?: 1))
+    var now by remember { mutableStateOf(ZonedDateTime.now(SHANGHAI_ZONE)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            now = ZonedDateTime.now(SHANGHAI_ZONE)
+        }
+    }
 
     Column(modifier.background(palette.bgPage)) {
         Column(
@@ -854,9 +923,9 @@ private fun TimetableTabContent(
                         } else {
                             HeaderIconAction(
                                 icon = AppIcons.Sync,
-                                contentDescription = "同步课表",
+                                contentDescription = if (state.signedIn) "同步课表" else "登录教务",
                                 enabled = !state.storageProblem,
-                                onClick = { model.readCurrent() },
+                                onClick = onSyncClick,
                             )
                         }
                     }
@@ -890,7 +959,7 @@ private fun TimetableTabContent(
                 preview?.let {
                     val range = it.semester.range(it.week)
                     Text(
-                        "${range.start.format(DateTimeFormatter.ofPattern("M.d"))}—${range.end.format(DateTimeFormatter.ofPattern("M.d"))}",
+                        "${range.start.format(SHORT_DATE_FMT)}—${range.end.format(SHORT_DATE_FMT)}",
                         fontSize = 11.sp,
                         color = palette.textMuted,
                     )
@@ -963,6 +1032,7 @@ private fun SettingsPage(
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
     onOpenPortal: () -> Unit,
+    onLogin: (() -> Unit)? = null,
     onLogout: () -> Unit,
 ) {
     val palette = LocalAppPalette.current
@@ -1127,6 +1197,14 @@ private fun SettingsPage(
 
             AutoLoginCard(model)
 
+            if (onLogin != null) {
+                Button(
+                    onClick = onLogin,
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("登录教务", color = Color.White) }
+            }
+
             OutlinedButton(
                 onClick = onLogout,
                 enabled = state.signedIn || state.vaultProblem,
@@ -1142,6 +1220,7 @@ private fun LoginPage(
     model: SchoolViewModel,
     updateController: AppUpdateController,
     onOpenHomework: () -> Unit,
+    onOpenOffline: (() -> Unit)? = null,
 ) {
     val palette = LocalAppPalette.current
     val state = model.state
@@ -1231,6 +1310,16 @@ private fun LoginPage(
                     colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                 ) {
                     Text(if (state.busy) "正在同步…" else "打开教务登录", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                if (onOpenOffline != null) {
+                    OutlinedButton(
+                        onClick = onOpenOffline,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.8.dp, palette.borderSubtle),
+                    ) {
+                        Text("离线查看已保存课表", color = palette.textPrimary, fontWeight = FontWeight.Medium)
+                    }
                 }
                 AutoLoginCard(model)
                 Text(
@@ -1460,6 +1549,8 @@ private fun SessionWarmer(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.databaseEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 // 续期不能拿缓存页冒充「已经回到教务站」
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -1564,6 +1655,8 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.databaseEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -1573,8 +1666,7 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                             request: android.webkit.WebResourceRequest,
                         ): Boolean {
                             // 只允许校内域名，避免登录页被带到外部站点
-                            val host = request.url.host ?: return true
-                            return !host.endsWith("ctgu.edu.cn", ignoreCase = true)
+                            return !isAllowedHost(request.url.host, "ctgu.edu.cn")
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
@@ -2021,6 +2113,16 @@ private fun WeekTimeline(
                     }
                 }
 
+                val adjustedCourse = adjusting?.course
+                val placedByDay = remember(preview, first, adjustedCourse) {
+                    val byDate = preview.courses.filter {
+                        !(adjustedCourse != null && sameManualCourse(adjustedCourse, it))
+                    }.groupBy { it.date }
+                    List(7) { day ->
+                        layoutDayCourses(byDate[first.plusDays(day.toLong())].orEmpty())
+                    }
+                }
+
                 Box(scrollModifier) {
 
                     Row(
@@ -2035,13 +2137,13 @@ private fun WeekTimeline(
                                 if (hour != 5) {
                                     Box(
                                         Modifier
-                                            .offset(y = topPad + totalHeight * timelineFraction(hour * 60))
+                                            .offset(y = topPad + totalHeight * HOUR_FRACS[hour])
                                             .fillMaxWidth()
                                             .height(labelHeight),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            "%02d:00".format(hour + 8),
+                                            HOUR_LABELS[hour],
                                             fontSize = 9.sp,
                                             lineHeight = 11.sp,
                                             color = palette.textMuted,
@@ -2051,43 +2153,42 @@ private fun WeekTimeline(
                             }
                         }
 
-                        // 7 day columns
-                        repeat(7) { day ->
-                            val date = first.plusDays(day.toLong())
-                            val isToday = date == today
-                            Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-                                Canvas(Modifier.fillMaxWidth().offset(y = origin).height(totalHeight)) {
-                                    // 像纸质课表一样：隔节淡淡铺一层底色 + 节次分隔线，
-                                    // 不用白卡片和大圆角，避免塑料感。
-                                    val wash = palette.textPrimary.copy(alpha = if (palette.isDark) 0.05f else 0.032f)
-                                    val rule = palette.gridLine.copy(alpha = 0.7f)
-                                    repeat(12) { index ->
-                                        val section = index + 1
-                                        val top = size.height * timelineFraction(
-                                            CtguProtocol.periodStart(section).toSecondOfDay() / 60 - 480)
-                                        val bottom = size.height * timelineFraction(
-                                            CtguProtocol.periodEnd(section).toSecondOfDay() / 60 - 480)
-                                        if (section % 2 == 0) {
-                                            drawRect(wash, topLeft = Offset(0f, top), size = Size(size.width, bottom - top))
-                                        }
-                                        drawLine(rule, Offset(0f, top), Offset(size.width, top), strokeWidth = 1f)
+                        // 7 day columns sharing a single background grid Canvas
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            Canvas(Modifier.fillMaxWidth().offset(y = origin).height(totalHeight)) {
+                                // 像纸质课表一样：隔节淡淡铺一层底色 + 节次分隔线，
+                                // 不用白卡片和大圆角，避免塑料感。
+                                val wash = palette.textPrimary.copy(alpha = if (palette.isDark) 0.05f else 0.032f)
+                                val rule = palette.gridLine.copy(alpha = 0.7f)
+                                val hourRule = palette.gridLine.copy(alpha = 0.22f)
+                                for (index in 0 until CtguProtocol.PERIOD_COUNT) {
+                                    val top = size.height * SECTION_TOP_FRACS[index]
+                                    val bottom = size.height * SECTION_BOTTOM_FRACS[index]
+                                    if ((index + 1) % 2 == 0) {
+                                        drawRect(wash, topLeft = Offset(0f, top), size = Size(size.width, bottom - top))
                                     }
-                                    val lastEnd = size.height * timelineFraction(
-                                        CtguProtocol.periodEnd(12).toSecondOfDay() / 60 - 480)
-                                    drawLine(rule, Offset(0f, lastEnd), Offset(size.width, lastEnd), strokeWidth = 1f)
-                                    repeat(15) { hour ->
-                                        if (hour != 5) {
-                                            val y = size.height * timelineFraction(hour * 60)
-                                            drawLine(
-                                                palette.gridLine.copy(alpha = 0.22f),
-                                                Offset(0f, y),
-                                                Offset(size.width, y),
-                                                strokeWidth = 1f,
-                                            )
-                                        }
-                                    }
-                                    drawLine(palette.gridLine, Offset.Zero, Offset(0f, size.height), strokeWidth = 1f)
+                                    drawLine(rule, Offset(0f, top), Offset(size.width, top), strokeWidth = 1f)
                                 }
+                                val lastEnd = size.height * SECTION_BOTTOM_FRACS[CtguProtocol.PERIOD_COUNT - 1]
+                                drawLine(rule, Offset(0f, lastEnd), Offset(size.width, lastEnd), strokeWidth = 1f)
+                                for (hour in 0 until 15) {
+                                    if (hour != 5) {
+                                        val y = size.height * HOUR_FRACS[hour]
+                                        drawLine(hourRule, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                                    }
+                                }
+                                val colW = size.width / 7f
+                                for (day in 0 until 7) {
+                                    val x = colW * day
+                                    drawLine(palette.gridLine, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                                }
+                            }
+
+                            Row(Modifier.fillMaxSize()) {
+                                repeat(7) { day ->
+                                    val date = first.plusDays(day.toLong())
+                                    val isToday = date == today
+                                    Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
 
                                 // 点击空白处：按点到的节次新建一个自定义安排
                                 Box(
@@ -2130,13 +2231,7 @@ private fun WeekTimeline(
                                     )
                                 }
 
-                                val adjustedCourse = adjusting?.course
-                                layoutDayCourses(
-                                    preview.courses.filter {
-                                        it.date == date &&
-                                            !(adjustedCourse != null && sameManualCourse(adjustedCourse, it))
-                                    }
-                                ).forEach { placed ->
+                                placedByDay[day].forEach { placed ->
                                     val course = placed.course
                                     val startFrac = timelineFraction(course.start.toSecondOfDay() / 60 - 480)
                                     val endFrac = timelineFraction(course.end.toSecondOfDay() / 60 - 480)
@@ -2270,6 +2365,8 @@ private fun WeekTimeline(
                                         )
                                     }
                                 }
+                            }
+                        }
                             }
                         }
                     }

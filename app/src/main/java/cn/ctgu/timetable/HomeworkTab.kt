@@ -181,6 +181,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
     var autoNote by remember { mutableStateOf<String?>(null) }
     var lastAutoAt by remember { mutableStateOf(0L) }
     var pendingDelete by remember { mutableStateOf<HomeworkItem?>(null) }
+    var hasDeleted by remember { mutableStateOf(store.deletedIds().isNotEmpty()) }
     var nowTick by remember { mutableStateOf(System.currentTimeMillis()) }
 
     // 倒计时每 30 秒刷新一次，截止时不需要切页也能变成「已截止」
@@ -258,6 +259,9 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             }.onFailure { e ->
                 syncNote = when (e) {
                     is YuketangApi.SessionExpired -> "登录已过期，请打开雨课堂重新登录"
+                    is java.net.SocketTimeoutException -> "同步失败：连接雨课堂超时"
+                    is java.net.UnknownHostException -> "同步失败：无法连接网络"
+                    is java.io.IOException -> "同步失败：网络连接异常"
                     else -> "同步失败：${e.message?.take(30) ?: "网络异常"}"
                 }
             }
@@ -306,6 +310,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
             confirmButton = {
                 TextButton(onClick = {
                     store.markDeleted(listOf(target.id))
+                    hasDeleted = true
                     items = store.update { existing -> existing.filterNot { it.id == target.id } }
                     pendingDelete = null
                     syncNote = "已删除「${target.title.take(16)}」"
@@ -355,8 +360,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                     if (parsed.isEmpty()) {
                         message = "没有从粘贴内容里识别到作业，请检查是否包含课程名和截止时间。"
                     } else {
-                        items = store.merge(items, parsed)
-                        store.save(items)
+                        items = store.update { existing -> store.merge(existing, parsed) }
                         pasteText = draft
                         pasteOpen = false
                         message = "已导入 ${parsed.size} 条作业"
@@ -456,9 +460,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                                 request: WebResourceRequest,
                             ): Boolean {
                                 val host = request.url.host ?: return true
-                                if (host.endsWith("yuketang.cn", ignoreCase = true) ||
-                                    host.endsWith("xuetangx.com", ignoreCase = true)
-                                ) {
+                                if (cn.ctgu.timetable.school.isAllowedHost(host, "yuketang.cn", "xuetangx.com")) {
                                     return false
                                 }
                                 // 校外链接交给系统浏览器
@@ -640,6 +642,7 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                         .clickable {
                             // 清空只是清本机显示，不把条目永久拉黑；下次同步会重新拉取
                             store.clearDeleted()
+                            hasDeleted = false
                             items = store.update { emptyList() }
                             syncNote = "已清空，点「同步」可重新拉取"
                         }
@@ -671,9 +674,10 @@ internal fun HomeworkTab(modifier: Modifier = Modifier) {
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = palette.textPrimary),
                         ) { Text("打开雨课堂", color = palette.bgPage, fontWeight = FontWeight.SemiBold) }
-                        if (store.deletedIds().isNotEmpty()) {
+                        if (hasDeleted) {
                             TextButton(onClick = {
                                 store.clearDeleted()
+                                hasDeleted = false
                                 syncAll()
                             }) {
                                 Text("恢复被删除的作业", fontSize = 12.sp, color = palette.accent)

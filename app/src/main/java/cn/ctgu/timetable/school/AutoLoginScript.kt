@@ -2,6 +2,16 @@ package cn.ctgu.timetable.school
 
 import android.net.Uri
 
+/** 严格校验域名是否为目标域或其子域，避免 `evilctgu.edu.cn` 绕过后缀匹配。 */
+internal fun isAllowedHost(host: String?, vararg allowedDomains: String): Boolean {
+    val normalized = host?.trim()?.trimEnd('.')?.lowercase() ?: return false
+    if (normalized.isEmpty()) return false
+    return allowedDomains.any { domain ->
+        val d = domain.trim().lowercase()
+        normalized == d || normalized.endsWith(".$d")
+    }
+}
+
 /**
  * 只有学校统一身份认证的 HTTPS 登录页才允许自动填充。
  * 不能按 URL 子串判断：jwapp 的 dbLogin 是 HTTP 页面，查询串里带 "cas" 的
