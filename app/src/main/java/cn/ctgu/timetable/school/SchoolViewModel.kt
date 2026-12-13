@@ -154,6 +154,11 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     signedIn -> "已登录教务，点击同步本学期课表。"
                     else -> "登录三峡大学教务后可同步课表。"
                 }) }
+            // 冷启动时 MainActivity.onResume 先于异步初始化触发，signedIn 尚未就绪；
+            // 读取完成并确认已登录后补一次静默预热，及时刷新 WAF 与 CAS 会话。
+            if (signedIn && !storageProblem) {
+                main.post { if (epoch.current() == 0L) warmupSession() }
+            }
         }
     }
 
@@ -193,7 +198,12 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 // 重新登录后让预热页换一个与当前代号一致的新实例，
                 // 避免退出登录时被丢弃的 tick 让新 WebView 的回调一直被忽略。
-                main.post { if (epoch.current() == ticket) warmupSession() }
+                main.post {
+                    if (epoch.current() == ticket) {
+                        SessionKeepAlive.schedule(getApplication())
+                        warmupSession()
+                    }
+                }
             } catch (e: Exception) {
                 publish(ticket) { it.copy(busy = false, error = if (e is SchoolFailure) e.message else "登录后读取失败，请重试。") }
             }
@@ -265,11 +275,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** 把保存的学号密码填进学校登录页；密码只在内存里短暂经过，不写日志。 */
-    fun autoFillLogin(onScript: (String) -> Unit) {
+    fun autoFillLogin(silent: Boolean = false, onScript: (String) -> Unit) {
         if (!state.autoLogin) return
         worker.execute {
             val saved = runCatching { credentials.load() }.getOrNull() ?: return@execute
-            val script = buildAutoFillScript(saved.first, saved.second)
+            val script = if (silent) {
+                buildSilentAutoFillScript(saved.first, saved.second)
+            } else {
+                buildAutoFillScript(saved.first, saved.second)
+            }
             main.post { onScript(script) }
         }
     }

@@ -196,14 +196,17 @@ fun TimetableHome(model: SchoolViewModel) {
                 AppUpdateOverlays(updateController)
                 if (state.signedIn) {
                     // 遇到 403 时 warmupTick 变化，重新挂载预热页刷新 WAF Cookie；
-                    // 会话过期时同一个页面会走 CAS 单点登录自动续期，加载完把新 Cookie 收进保险箱。
+                    // 会话过期时同一个页面会走 CAS 单点登录自动续期；若 CAS 也已过期且开启了自动登录，
+                    // 隐藏预热页也会无感填充账号密码重新登录，不用把用户踢回登录页。
                     key(state.warmupTick) {
                         SessionWarmer(
-                            state.warmupUrl ?: CTGU_WARMUP_URL,
-                            state.warmupTick,
-                            model::onWarmupPageStarted,
-                            model::onWarmupPageFinished,
-                            model::onWarmupPageFailed,
+                            url = state.warmupUrl ?: CTGU_WARMUP_URL,
+                            generation = state.warmupTick,
+                            autoLogin = state.autoLogin,
+                            onAutoFill = { cb -> model.autoFillLogin(silent = true, onScript = cb) },
+                            onPageStarted = model::onWarmupPageStarted,
+                            onPageFinished = model::onWarmupPageFinished,
+                            onPageFailed = model::onWarmupPageFailed,
                         )
                     }
                 }
@@ -1435,7 +1438,7 @@ private fun AutoLoginCard(model: SchoolViewModel) {
                     Text("自动登录", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                     Text(
                         when {
-                            state.autoLogin -> "已开启，掉线后会自动登录"
+                            state.autoLogin -> "已开启，掉线后会在后台自动续登"
                             state.credentialsSaved -> "已保存密码，自动登录已关闭"
                             else -> "本机加密保存密码，自动填充学校登录页"
                         },
@@ -1560,12 +1563,16 @@ private fun AutoLoginCard(model: SchoolViewModel) {
 private fun SessionWarmer(
     url: String,
     generation: Long,
+    autoLogin: Boolean,
+    onAutoFill: ((String) -> Unit) -> Unit,
     onPageStarted: (Long, String?) -> Unit,
     onPageFinished: (Long, String?) -> Unit,
     onPageFailed: (Long, String?) -> Unit,
 ) {
     val context = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
+    var silentFillAttempts by remember(generation) { mutableIntStateOf(0) }
+    var lastFillUrl by remember(generation) { mutableStateOf("") }
     DisposableEffect(Unit) {
         onDispose {
             web?.apply { stopLoading(); destroy() }
@@ -1594,6 +1601,25 @@ private fun SessionWarmer(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         CookieManager.getInstance().flush()
+                        val finishedUrl = url.orEmpty()
+                        val isLogin = finishedUrl.contains("dbLogin", ignoreCase = true) ||
+                            finishedUrl.contains("authserver", ignoreCase = true) ||
+                            finishedUrl.contains("/cas/", ignoreCase = true)
+                        if (isLogin && web === view) {
+                            runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
+                            if (autoLogin && isAutoFillPage(finishedUrl) &&
+                                silentFillAttempts < 2 && finishedUrl != lastFillUrl
+                            ) {
+                                lastFillUrl = finishedUrl
+                                silentFillAttempts++
+                                val pageAtRequest = finishedUrl
+                                onAutoFill { script ->
+                                    if (web === view && isAutoFillPage(view.url) && view.url == pageAtRequest) {
+                                        runCatching { view.evaluateJavascript(script, null) }
+                                    }
+                                }
+                            }
+                        }
                         onPageFinished(generation, url)
                     }
 
@@ -1626,7 +1652,7 @@ for(var i=0;i<bs.length;i++){
   var lab=id?document.querySelector('label[for="'+id+'"]'):null;
   var txt=((lab&&lab.innerText)||(b.parentElement&&b.parentElement.innerText)||'');
   if(/remember|记住|免登录|自动登录|一周|7天/i.test((id+' '+name+' '+txt))){
-    if(!b.checked){b.checked=true;b.dispatchEvent(new Event('change',{bubbles:true}));b.dispatchEvent(new Event('input',{bubbles:true}));}
+    if(!b.checked){b.click();if(!b.checked){b.checked=true;b.dispatchEvent(new Event('change',{bubbles:true}));b.dispatchEvent(new Event('input',{bubbles:true}));}}
   }
 }
 }catch(e){}})();"""

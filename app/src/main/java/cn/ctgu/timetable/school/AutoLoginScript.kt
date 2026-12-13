@@ -60,3 +60,34 @@ var btn=document.querySelector('button[name="submit"],#submit,button[type="submi
 if(btn){btn.click();}
 }catch(e){}})();"""
 }
+
+/**
+ * 隐藏预热页用的无感自动填充脚本：若登录页出现了可见验证码或登录失败报错，
+ * 安静退出，避免在后台死循环提交导致账号锁定，把验证码交给可见网页处理。
+ */
+internal fun buildSilentAutoFillScript(username: String, password: String): String {
+    val user = jsStringLiteral(username)
+    val pass = jsStringLiteral(password)
+    return """(function(){try{
+var u=$user,p=$pass;
+var vis=function(el){return !!(el&&(el.offsetWidth>0||el.offsetHeight>0||el.getClientRects().length));};
+var cap=document.querySelector('input[name="captcha"],#captchaResponse,input[id*="captcha" i],input[name*="captcha" i]');
+if(vis(cap))return;
+var err=document.querySelector('#msg.errors,#errormsg,.auth_error,#formErrorTip,.errors');
+if(vis(err)&&(err.innerText||'').trim().length>0)return;
+var bs=document.querySelectorAll('input[type="checkbox"]');
+for(var i=0;i<bs.length;i++){
+  var b=bs[i],id=b.id||'',name=b.name||'';
+  var lab=id?document.querySelector('label[for="'+id+'"]'):null;
+  var txt=((lab&&lab.innerText)||(b.parentElement&&b.parentElement.innerText)||'');
+  if(/remember|记住|免登录|自动登录|一周|7天/i.test((id+' '+name+' '+txt))&&!b.checked){b.click();}
+}
+var user=document.querySelector('input[name="username"],#username,input[type="text"]');
+var pass=document.querySelector('input[name="password"],#password,input[type="password"]');
+if(!user||!pass)return;
+user.value=u;user.dispatchEvent(new Event('input',{bubbles:true}));user.dispatchEvent(new Event('change',{bubbles:true}));
+pass.value=p;pass.dispatchEvent(new Event('input',{bubbles:true}));pass.dispatchEvent(new Event('change',{bubbles:true}));
+var btn=document.querySelector('button[name="submit"],#submit,button[type="submit"],input[type="submit"],.btn-submit,.login-btn');
+if(btn){btn.click();}
+}catch(e){}})();"""
+}

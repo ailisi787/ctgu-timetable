@@ -1,5 +1,6 @@
 package cn.ctgu.timetable.school
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,5 +34,25 @@ class AutoLoginScriptTest {
 
         assertTrue(isAllowedHost("changjiang.yuketang.cn", "yuketang.cn", "xuetangx.com"))
         assertFalse(isAllowedHost("fakeyuketang.cn", "yuketang.cn", "xuetangx.com"))
+    }
+
+    @Test fun silentAutoFillChecksCaptchaAndErrors() {
+        val script = buildSilentAutoFillScript("202500000000", "p@ss\"word")
+        assertTrue(script.contains("captcha"))
+        assertTrue(script.contains("#errormsg"))
+        assertTrue(script.contains("remember"))
+        assertTrue(script.contains("p@ss\\\"word"))
+    }
+
+    @Test fun mergeSetCookiesUpdatesAndPreservesOrder() {
+        val merged = mergeSetCookies(
+            "JSESSIONID=old; _WEU=aaa; route=r1",
+            listOf(
+                "JSESSIONID=new; Path=/jwapp/; HttpOnly",
+                "_WEU=bbb; Path=/jwapp/",
+                "EXTRA=1",
+            ),
+        )
+        assertEquals("JSESSIONID=new; _WEU=bbb; route=r1; EXTRA=1", merged)
     }
 }

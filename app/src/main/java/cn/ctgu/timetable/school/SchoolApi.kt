@@ -26,7 +26,10 @@ fun interface SchoolTransport {
     fun post(path: String, body: String): JsonElement
 }
 
-class HttpSchoolTransport(private val cookie: String) : SchoolTransport {
+class HttpSchoolTransport(
+    private val cookie: String,
+    private val onSetCookies: ((List<String>) -> Unit)? = null,
+) : SchoolTransport {
     override fun post(path: String, body: String): JsonElement = postInternal(path, body, allowRetry = true)
 
     private fun postInternal(path: String, body: String, allowRetry: Boolean): JsonElement {
@@ -52,6 +55,14 @@ class HttpSchoolTransport(private val cookie: String) : SchoolTransport {
             connection.outputStream.use { it.write(bytes) }
 
             var status = connection.responseCode
+            val setCookies = connection.headerFields
+                ?.entries
+                ?.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
+                ?.value
+                .orEmpty()
+            if (setCookies.isNotEmpty()) {
+                onSetCookies?.invoke(setCookies)
+            }
             android.util.Log.i("CTGU", "POST $path status=$status cookieLen=${cookie.length}")
             if (status == 302) {
                 // 刚在网页里登录完时，会话可能还没落盘，稍等重试一次。
