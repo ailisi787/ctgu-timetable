@@ -55,6 +55,7 @@ internal fun GradesTab(
     loading: Boolean,
     error: String?,
     onRefresh: () -> Unit,
+    onRelogin: (() -> Unit)? = null,
     bottomBarPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -125,14 +126,26 @@ internal fun GradesTab(
                 Text(error, color = palette.danger, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text(
                     "重试",
-                    color = palette.danger,
+                    color = palette.accent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !loading) { onRefresh() }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
+                if (onRelogin != null) {
+                    Text(
+                        "重新登录",
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !loading) { onRelogin() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
 

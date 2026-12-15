@@ -1,10 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#CC785C"
-        android:pathData="M0,0h108v108h-108z" />
+    <!-- 暖陶红渐变底色：由亮暖陶平滑过渡到深琥珀陶 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="100"
+                android:endY="102"
+                android:startX="8"
+                android:startY="6"
+                android:type="linear">
+                <item
+                    android:color="#E08B6B"
+                    android:offset="0.0" />
+                <item
+                    android:color="#CC7556"
+                    android:offset="0.52" />
+                <item
+                    android:color="#9C462D"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 左上柔光光晕，营造液态玻璃般的立体景深 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="28"
+                android:centerY="22"
+                android:gradientRadius="72"
+                android:type="radial">
+                <item
+                    android:color="#30FFF8F0"
+                    android:offset="0.0" />
+                <item
+                    android:color="#00FFF8F0"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

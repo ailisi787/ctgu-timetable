@@ -1,11 +1,11 @@
 {
-  "versionCode": 37,
-  "versionName": "1.2.17",
+  "versionCode": 38,
+  "versionName": "1.2.18",
   "minSupportedCode": 1,
   "forceUpdate": false,
-  "apkSize": "1.70 MB",
-  "changelog": "1. 修复按住底栏滑动切换时出现黑/黄双层重影与色散拖影的问题\n2. 教务会话持久化升级：冷启动自动预热、后台 15 分钟保活并同步 Set-Cookie、支持基于 CAS SSO 的纯 HTTP 无感续签，开启自动登录时支持隐藏页静默重登",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.17/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.17/ctgu-timetable-latest.apk",
+  "apkSize": "1.71 MB",
+  "changelog": "1. 全新设计应用图标与内置圆形徽标：暖陶渐变卡面、三栏课程色块与墨色时钟徽章，并支持 Android 13+ 单色主题图标\n2. 修复教务会话过期直接被踢回登录页的问题：保留本地课表与已加载页签，支持原地轻登录并在完成后自动重试原请求\n3. 升级会话续签与保活逻辑：优先走毫秒级纯 HTTP CAS 回跳续签（完整追踪 ticket 回调与 Root/jwapp 双域 Cookie），后台轻触 CAS 顺延免登录窗口，所有接口回写 Set-Cookie，并复用单实例预热 WebView 与延迟采集 WAF 校验脚本",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.18/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.18/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }

@@ -1,50 +1,141 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Calendar-clock icon from Lucide (ISC License): https://lucide.dev/icons/calendar-clock -->
+<!-- Upgraded 三大课表 adaptive foreground: optically balanced within 66dp circle safe zone -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
     <group
-        android:scaleX="2.7"
-        android:scaleY="2.7"
-        android:translateX="21.6"
-        android:translateY="21.6">
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.82"
+        android:scaleY="0.82"
+        android:translateX="0.5"
+        android:translateY="1.0">
+
+        <!-- 后层错位纸页，营造实体日程本层次感 -->
         <path
-            android:pathData="M16 2v3"
-            android:strokeColor="#F7F5F0"
-            android:strokeWidth="2"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:fillColor="#52FBF7F0"
+            android:pathData="M31,30.5h42a7.5,7.5 0 0 1 7.5,7.5v36a7.5,7.5 0 0 1 -7.5,7.5h-42a7.5,7.5 0 0 1 -7.5,-7.5v-36a7.5,7.5 0 0 1 7.5,-7.5z" />
+
+        <!-- 主课表卡柔和投影 -->
         <path
-            android:pathData="M17 15.5v1.7l1 .625"
-            android:strokeColor="#F7F5F0"
-            android:strokeWidth="2"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:fillColor="#362D1108"
+            android:pathData="M33.5,26.5h37a8.5,8.5 0 0 1 8.5,8.5v36a8.5,8.5 0 0 1 -8.5,8.5h-37a8.5,8.5 0 0 1 -8.5,-8.5v-36a8.5,8.5 0 0 1 8.5,-8.5z" />
+
+        <!-- 主课表暖白纸面卡片 [25..79] x [25..78]，宽 54，对称中心 x=52 -->
+        <path android:pathData="M33.5,25h37a8.5,8.5 0 0 1 8.5,8.5v36a8.5,8.5 0 0 1 -8.5,8.5h-37a8.5,8.5 0 0 1 -8.5,-8.5v-36a8.5,8.5 0 0 1 8.5,-8.5z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="75"
+                    android:endY="78"
+                    android:startX="26"
+                    android:startY="25"
+                    android:type="linear">
+                    <item
+                        android:color="#FFFFFB"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#F4EDE2"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- 卡片顶端淡陶色表头条 -->
         <path
-            android:pathData="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"
-            android:strokeColor="#F7F5F0"
-            android:strokeWidth="2"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:fillColor="#EED4C8"
+            android:pathData="M33.5,25h37a8.5,8.5 0 0 1 8.5,8.5v5.5h-54v-5.5a8.5,8.5 0 0 1 8.5,-8.5z" />
+
+        <!-- 表头底部分割发丝线 -->
         <path
-            android:pathData="M3 9h9.873"
-            android:strokeColor="#F7F5F0"
-            android:strokeWidth="2"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:fillColor="#DEC4B8"
+            android:pathData="M25,39h54v0.8h-54z" />
+
+        <!-- 卡片边缘玻璃高光描边 -->
         <path
-            android:pathData="M8 2v3"
-            android:strokeColor="#F7F5F0"
-            android:strokeWidth="2"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:fillColor="#00000000"
+            android:pathData="M33.5,25.4h37a8.1,8.1 0 0 1 8.1,8.1v35.2a8.1,8.1 0 0 1 -8.1,8.1h-37a8.1,8.1 0 0 1 -8.1,-8.1v-35.2a8.1,8.1 0 0 1 8.1,-8.1z"
+            android:strokeColor="#CCFFFFFF"
+            android:strokeWidth="0.85" />
+
+        <!-- 顶部装订环柱（围绕卡片中心 x=52 对称：38 与 66） -->
         <path
-            android:pathData="M22 17a5 5 0 1 1-10 0 5 5 0 1 1 10 0"
-            android:strokeColor="#F7F5F0"
-            android:strokeWidth="2"
+            android:fillColor="#3A2118"
+            android:pathData="M38,20.2h0a2.2,2.2 0 0 1 2.2,2.2v4.8a2.2,2.2 0 0 1 -2.2,2.2h0a2.2,2.2 0 0 1 -2.2,-2.2v-4.8a2.2,2.2 0 0 1 2.2,-2.2z" />
+        <path
+            android:fillColor="#3A2118"
+            android:pathData="M66,20.2h0a2.2,2.2 0 0 1 2.2,2.2v4.8a2.2,2.2 0 0 1 -2.2,2.2h0a2.2,2.2 0 0 1 -2.2,-2.2v-4.8a2.2,2.2 0 0 1 2.2,-2.2z" />
+        <path
+            android:fillColor="#70FFFFFF"
+            android:pathData="M37,21.5h2v1.6h-2zM65,21.5h2v1.6h-2z" />
+
+        <!-- 表头三栏星期小刻度条（中心 x=34 / 52 / 70） -->
+        <path
+            android:fillColor="#889C462D"
+            android:pathData="M31.5,33.2h5a1.1,1.1 0 0 1 1.1,1.1v0a1.1,1.1 0 0 1 -1.1,1.1h-5a1.1,1.1 0 0 1 -1.1,-1.1v0a1.1,1.1 0 0 1 1.1,-1.1zM49.5,33.2h5a1.1,1.1 0 0 1 1.1,1.1v0a1.1,1.1 0 0 1 -1.1,1.1h-5a1.1,1.1 0 0 1 -1.1,-1.1v0a1.1,1.1 0 0 1 1.1,-1.1zM67.5,33.2h5a1.1,1.1 0 0 1 1.1,1.1v0a1.1,1.1 0 0 1 -1.1,1.1h-5a1.1,1.1 0 0 1 -1.1,-1.1v0a1.1,1.1 0 0 1 1.1,-1.1z" />
+
+        <!-- 纸面网格细线（等宽三列 x=43 与 61 + 午间分隔 y=57.2） -->
+        <path
+            android:fillColor="#E4DCCE"
+            android:pathData="M42.65,41h0.7v33h-0.7zM60.65,41h0.7v33h-0.7zM28,57.2h48v0.7h-48z" />
+
+        <!-- 课程色块：严格居中于三列（中心 34 / 52 / 70，宽度 11） -->
+        <path
+            android:fillColor="#6D97B8"
+            android:pathData="M31,43h6a2.5,2.5 0 0 1 2.5,2.5v7.2a2.5,2.5 0 0 1 -2.5,2.5h-6a2.5,2.5 0 0 1 -2.5,-2.5v-7.2a2.5,2.5 0 0 1 2.5,-2.5z" />
+        <path
+            android:fillColor="#CC785C"
+            android:pathData="M49,43h6a2.5,2.5 0 0 1 2.5,2.5v3.5a2.5,2.5 0 0 1 -2.5,2.5h-6a2.5,2.5 0 0 1 -2.5,-2.5v-3.5a2.5,2.5 0 0 1 2.5,-2.5z" />
+        <path
+            android:fillColor="#739F82"
+            android:pathData="M67,43h6a2.5,2.5 0 0 1 2.5,2.5v8.2a2.5,2.5 0 0 1 -2.5,2.5h-6a2.5,2.5 0 0 1 -2.5,-2.5v-8.2a2.5,2.5 0 0 1 2.5,-2.5z" />
+        <path
+            android:fillColor="#D9A054"
+            android:pathData="M31,60h6a2.5,2.5 0 0 1 2.5,2.5v5.5a2.5,2.5 0 0 1 -2.5,2.5h-6a2.5,2.5 0 0 1 -2.5,-2.5v-5.5a2.5,2.5 0 0 1 2.5,-2.5z" />
+        <path
+            android:fillColor="#9A80A8"
+            android:pathData="M49,54h6a2.5,2.5 0 0 1 2.5,2.5v8.5a2.5,2.5 0 0 1 -2.5,2.5h-6a2.5,2.5 0 0 1 -2.5,-2.5v-8.5a2.5,2.5 0 0 1 2.5,-2.5z" />
+
+        <!-- 课程块顶部微弱高光 -->
+        <path
+            android:fillColor="#38FFFFFF"
+            android:pathData="M30.5,44.2h7v1h-7zM48.5,44.2h7v1h-7zM66.5,44.2h7v1h-7zM30.5,61.2h7v1h-7zM48.5,55.2h7v1h-7z" />
+
+        <!-- 右下角悬浮墨色时钟徽章（圆心 71.5, 69.5，缩进安全区内） -->
+        <path
+            android:fillColor="#38251008"
+            android:pathData="M71.5,59.5a11.5,11.5 0 1,0 0,23a11.5,11.5 0 1,0 0,-23z" />
+        <path
+            android:fillColor="#FFFDF9"
+            android:pathData="M71.5,58a11.5,11.5 0 1,0 0,23a11.5,11.5 0 1,0 0,-23z" />
+        <path android:pathData="M71.5,60a9.5,9.5 0 1,0 0,19a9.5,9.5 0 1,0 0,-19z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="78.5"
+                    android:endY="77"
+                    android:startX="64.5"
+                    android:startY="62"
+                    android:type="linear">
+                    <item
+                        android:color="#302926"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#161412"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#E08B6B"
+            android:pathData="M71.5,62a1,1 0 1,0 0,2a1,1 0 1,0 0,-2z" />
+        <path
+            android:pathData="M71.5,65.2v4.3l3.1,1.8"
+            android:strokeColor="#FFFDF9"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.9" />
     </group>
 </vector>

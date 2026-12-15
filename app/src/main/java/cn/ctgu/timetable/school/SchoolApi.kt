@@ -11,6 +11,8 @@ import java.net.URL
 const val CTGU_BASE_URL: String = "http://jwxt.ctgu.edu.cn"
 const val CTGU_LOGIN_URL: String = "$CTGU_BASE_URL/jwapp/sys/yjsrzfwapp/dbLogin/main.do"
 const val CTGU_PORTAL_URL: String = "$CTGU_BASE_URL/jwapp/sys/emaphome/portal/index.do"
+// 统一身份认证首页：定期轻量探活可顺滑延长 CAS 的免登录窗口。
+const val CTGU_CAS_INDEX_URL: String = "https://ids.ctgu.edu.cn/authserver/index.do"
 // 金智的 WAF cookie（_WEU）由模块页 JS 生成，请求各模块前先让对应的页面跑一遍。
 const val CTGU_WARMUP_URL: String = "$CTGU_BASE_URL/jwapp/sys/wdkb/*default/index.do"
 const val CTGU_GRADE_WARMUP_URL: String = "$CTGU_BASE_URL/jwapp/sys/cjcx/*default/index.do"
@@ -55,14 +57,7 @@ class HttpSchoolTransport(
             connection.outputStream.use { it.write(bytes) }
 
             var status = connection.responseCode
-            val setCookies = connection.headerFields
-                ?.entries
-                ?.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
-                ?.value
-                .orEmpty()
-            if (setCookies.isNotEmpty()) {
-                onSetCookies?.invoke(setCookies)
-            }
+            val setCookies = extractSetCookieHeaders(connection.headerFields)
             android.util.Log.i("CTGU", "POST $path status=$status cookieLen=${cookie.length}")
             if (status == 302) {
                 // 刚在网页里登录完时，会话可能还没落盘，稍等重试一次。
@@ -93,7 +88,12 @@ class HttpSchoolTransport(
                 }
                 output.toString("UTF-8")
             }
-            return CtguProtocol.parseSafely { decodeEnvelope(text) }
+            val parsed = CtguProtocol.parseSafely { decodeEnvelope(text) }
+            // 只在确认响应为已登录的合法 JSON 时落盘 Set-Cookie，避免把失效跳转下发的空会话覆盖掉有效 Cookie。
+            if (setCookies.isNotEmpty()) {
+                onSetCookies?.invoke(setCookies)
+            }
+            return parsed
         } catch (_: java.net.SocketTimeoutException) {
             throw SchoolFailure("连接学校超时，请稍后重试。")
         } catch (_: java.net.UnknownHostException) {

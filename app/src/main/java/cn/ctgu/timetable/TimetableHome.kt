@@ -77,6 +77,8 @@ import androidx.compose.ui.zIndex
 import cn.ctgu.timetable.school.CTGU_COOKIE_URL
 import cn.ctgu.timetable.school.CTGU_LOGIN_URL
 import cn.ctgu.timetable.school.CTGU_WARMUP_URL
+import cn.ctgu.timetable.school.SessionKeepAlive
+import cn.ctgu.timetable.school.SilentRenewal
 import cn.ctgu.timetable.school.isAllowedHost
 import cn.ctgu.timetable.school.isAutoFillPage
 import cn.ctgu.timetable.school.CtguProtocol
@@ -195,18 +197,30 @@ fun TimetableHome(model: SchoolViewModel) {
                 }
                 AppUpdateOverlays(updateController)
                 if (state.signedIn) {
-                    // 遇到 403 时 warmupTick 变化，重新挂载预热页刷新 WAF Cookie；
-                    // 会话过期时同一个页面会走 CAS 单点登录自动续期；若 CAS 也已过期且开启了自动登录，
-                    // 隐藏预热页也会无感填充账号密码重新登录，不用把用户踢回登录页。
-                    key(state.warmupTick) {
-                        SessionWarmer(
-                            url = state.warmupUrl ?: CTGU_WARMUP_URL,
-                            generation = state.warmupTick,
-                            autoLogin = state.autoLogin,
-                            onAutoFill = { cb -> model.autoFillLogin(silent = true, onScript = cb) },
-                            onPageStarted = model::onWarmupPageStarted,
-                            onPageFinished = model::onWarmupPageFinished,
-                            onPageFailed = model::onWarmupPageFailed,
+                    // 单实例隐藏预热 WebView：随 generation 变化直接复用并加载目标 URL，
+                    // 不再销毁重建 Chromium 内核而打断正在进行的 CAS 回跳。
+                    SessionWarmer(
+                        url = state.warmupUrl ?: CTGU_WARMUP_URL,
+                        generation = state.warmupTick,
+                        autoLogin = state.autoLogin,
+                        onAutoFill = { cb -> model.autoFillLogin(silent = true, onScript = cb) },
+                        onPageStarted = model::onWarmupPageStarted,
+                        onPageFinished = model::onWarmupPageFinished,
+                        onPageFailed = model::onWarmupPageFailed,
+                    )
+                    AnimatedVisibility(
+                        visible = state.openRefreshLogin,
+                        enter = slideInHorizontally { it },
+                        exit = slideOutHorizontally { it },
+                    ) {
+                        WebLoginScreen(
+                            model = model,
+                            onBack = model::dismissRefreshLogin,
+                            title = "更新教务登录",
+                            subtitle = "本地课表与已加载页面已保留，登录后将自动继续操作",
+                            submitLabel = "我已完成登录，继续加载",
+                            busyLabel = "正在更新登录…",
+                            onCompleteCookie = model::completeRefreshLogin,
                         )
                     }
                 }
@@ -384,6 +398,34 @@ private fun SignedInWorkspace(
                                             }
                                         }
                                         HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
+                                    } else if (state.signedIn && state.sessionNeedsRelogin) {
+                                        Surface(
+                                            color = palette.dangerSoft,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    "教务登录已过期，本地课表可继续浏览",
+                                                    fontSize = 11.5.sp,
+                                                    color = palette.danger,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    "更新登录",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = palette.accent,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { model.relogin() }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
                                     }
                                     Box(Modifier.weight(1f).fillMaxWidth()) {
                                     when (activeTab) {
@@ -433,6 +475,7 @@ private fun SignedInWorkspace(
                                                 loading = state.gradesLoading,
                                                 error = state.gradesError,
                                                 onRefresh = { if (state.signedIn) model.loadGrades(force = true) else onExitOffline() },
+                                                onRelogin = { if (state.signedIn) model.relogin() else onExitOffline() },
                                                 bottomBarPadding = tabBottomPadding,
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
@@ -450,6 +493,7 @@ private fun SignedInWorkspace(
                                                 onSelectBuilding = model::selectBuilding,
                                                 onSelectDate = model::selectFreeRoomDate,
                                                 onRefresh = { if (state.signedIn) model.loadCampusAndRooms(force = true) else onExitOffline() },
+                                                onRelogin = { if (state.signedIn) model.relogin() else onExitOffline() },
                                                 bottomBarPadding = tabBottomPadding,
                                                 modifier = Modifier.fillMaxSize().zIndex(2f),
                                             )
@@ -1550,6 +1594,28 @@ private fun AutoLoginCard(model: SchoolViewModel) {
                     )
                 }
             }
+            if (state.signedIn && !state.vaultProblem && !state.storageProblem) {
+                HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (state.sessionNeedsRelogin) "教务会话已过期，建议重新验证登录态"
+                        else "已开启前后台保活与 CAS 静默续签",
+                        fontSize = 11.sp,
+                        color = if (state.sessionNeedsRelogin) palette.danger else palette.textMuted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "更新登录",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { model.relogin() }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -1569,10 +1635,23 @@ private fun SessionWarmer(
     onPageFinished: (Long, String?) -> Unit,
     onPageFailed: (Long, String?) -> Unit,
 ) {
-    val context = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
-    var silentFillAttempts by remember(generation) { mutableIntStateOf(0) }
-    var lastFillUrl by remember(generation) { mutableStateOf("") }
+    var loadedGeneration by remember { mutableLongStateOf(-1L) }
+    var silentFillAttempts by remember { mutableIntStateOf(0) }
+    var lastFillUrl by remember { mutableStateOf("") }
+    val currentGeneration by rememberUpdatedState(generation)
+    val currentAutoLogin by rememberUpdatedState(autoLogin)
+    LaunchedEffect(generation, url) {
+        if (generation != loadedGeneration) {
+            loadedGeneration = generation
+            silentFillAttempts = 0
+            lastFillUrl = ""
+            web?.apply {
+                stopLoading()
+                loadUrl(url)
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             web?.apply { stopLoading(); destroy() }
@@ -1596,31 +1675,53 @@ private fun SessionWarmer(
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                        onPageStarted(generation, url)
+                        onPageStarted(currentGeneration, url)
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         CookieManager.getInstance().flush()
+                        val gen = currentGeneration
                         val finishedUrl = url.orEmpty()
-                        val isLogin = finishedUrl.contains("dbLogin", ignoreCase = true) ||
-                            finishedUrl.contains("authserver", ignoreCase = true) ||
-                            finishedUrl.contains("/cas/", ignoreCase = true)
+                        val isLogin = SilentRenewal.isLoginPage(finishedUrl)
                         if (isLogin && web === view) {
                             runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
-                            if (autoLogin && isAutoFillPage(finishedUrl) &&
-                                silentFillAttempts < 2 && finishedUrl != lastFillUrl
+                            view.postDelayed({
+                                if (web === view && SilentRenewal.isLoginPage(view.url.orEmpty())) {
+                                    runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
+                                }
+                            }, 650)
+                            if (currentAutoLogin && isAutoFillPage(finishedUrl) &&
+                                silentFillAttempts < 3 && finishedUrl != lastFillUrl
                             ) {
                                 lastFillUrl = finishedUrl
                                 silentFillAttempts++
-                                val pageAtRequest = finishedUrl
-                                onAutoFill { script ->
-                                    if (web === view && isAutoFillPage(view.url) && view.url == pageAtRequest) {
-                                        runCatching { view.evaluateJavascript(script, null) }
+                                val dispatchAutoFill: () -> Unit = {
+                                    onAutoFill { script ->
+                                        if (web === view && isAutoFillPage(view.url)) {
+                                            runCatching { view.evaluateJavascript(script, null) }
+                                        }
                                     }
                                 }
+                                dispatchAutoFill()
+                                view.postDelayed({
+                                    if (web === view && isAutoFillPage(view.url)) {
+                                        dispatchAutoFill()
+                                    }
+                                }, 750)
                             }
                         }
-                        onPageFinished(generation, url)
+                        onPageFinished(gen, url)
+                        if (!isLogin && SilentRenewal.isJwappPage(finishedUrl) && web === view) {
+                            val liveNow = SessionKeepAlive.readLiveJwxtCookie(CookieManager.getInstance()).orEmpty()
+                            if (!liveNow.contains("_WEU=")) {
+                                view.postDelayed({
+                                    if (web === view) {
+                                        CookieManager.getInstance().flush()
+                                        onPageFinished(gen, url)
+                                    }
+                                }, 700)
+                            }
+                        }
                     }
 
                     override fun onReceivedError(
@@ -1629,9 +1730,10 @@ private fun SessionWarmer(
                         error: android.webkit.WebResourceError,
                     ) {
                         // 主文档加载失败要单独通知：这是网络问题，不是登录失效
-                        if (request.isForMainFrame) onPageFailed(generation, request.url.toString())
+                        if (request.isForMainFrame) onPageFailed(currentGeneration, request.url.toString())
                     }
                 }
+                loadedGeneration = currentGeneration
                 loadUrl(url)
                 web = this
             }
@@ -1659,7 +1761,15 @@ for(var i=0;i<bs.length;i++){
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
+private fun WebLoginScreen(
+    model: SchoolViewModel,
+    onBack: () -> Unit,
+    title: String = "三峡大学教务登录",
+    subtitle: String? = null,
+    submitLabel: String = "我已完成登录，同步课表",
+    busyLabel: String = "正在同步…",
+    onCompleteCookie: (String) -> Unit = model::completeLogin,
+) {
     val state = model.state
     var web by remember { mutableStateOf<WebView?>(null) }
     var cookieReady by remember { mutableStateOf(false) }
@@ -1670,9 +1780,42 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
     var lastAutoFillUrl by remember { mutableStateOf("") }
     var lastAutoFillAt by remember { mutableStateOf(0L) }
     var autoFillAttempts by remember { mutableStateOf(0) }
-    val onLoginPage = currentUrl.contains("dbLogin", ignoreCase = true) ||
-        currentUrl.contains("authserver", ignoreCase = true) ||
-        currentUrl.contains("/cas/", ignoreCase = true)
+    val onLoginPage = SilentRenewal.isLoginPage(currentUrl)
+
+    fun readMergedCookie(): String? {
+        val manager = CookieManager.getInstance()
+        manager.flush()
+        return SessionKeepAlive.readLiveJwxtCookie(manager) ?: manager.getCookie(CTGU_COOKIE_URL)
+    }
+
+    fun submitCookie(cookie: String) {
+        if (submitted || cookie.isBlank()) return
+        submitted = true
+        onCompleteCookie(cookie)
+        onBack()
+    }
+
+    fun evaluateCookieReady(view: WebView, url: String) {
+        val cookie = readMergedCookie()
+        val loginPage = SilentRenewal.isLoginPage(url)
+        val hasSession = !cookie.isNullOrBlank() && cookie.contains("JSESSIONID=")
+        val hasWafCookie = !cookie.isNullOrBlank() && cookie.contains("_WEU=")
+        cookieReady = !loginPage && hasSession && hasWafCookie
+        if (loginPage || hasWafCookie) warmingUp = false
+        if (cookieReady && model.state.autoLogin && !submitted && !model.state.storageProblem) {
+            if (model.state.busy) {
+                view.postDelayed({
+                    if (web === view && cookieReady && !submitted &&
+                        !model.state.busy && !model.state.storageProblem
+                    ) {
+                        readMergedCookie()?.let(::submitCookie)
+                    }
+                }, 1_200)
+            } else if (!cookie.isNullOrBlank()) {
+                submitCookie(cookie)
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1691,19 +1834,23 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onBack) { Text("返回") }
-            Text("三峡大学教务登录", Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+            Text(title, Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
             TextButton(
                 onClick = {
-                    CookieManager.getInstance().flush()
-                    val cookie = CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
-                    if (!cookie.isNullOrBlank()) {
-                        submitted = true
-                        model.completeLogin(cookie)
-                        onBack()
-                    }
+                    readMergedCookie()?.let(::submitCookie)
                 },
                 enabled = cookieReady && !state.busy && !submitted,
-            ) { Text(if (state.busy) "同步中" else "同步", fontWeight = FontWeight.SemiBold) }
+            ) { Text(if (state.busy) "处理中" else "完成", fontWeight = FontWeight.SemiBold) }
+        }
+        if (!subtitle.isNullOrBlank()) {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    subtitle,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         AndroidView(
@@ -1735,19 +1882,15 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                             if (web !== view) return
                             loading = false
                             currentUrl = url ?: ""
-                            CookieManager.getInstance().flush()
-                            val cookie = CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
-                            val loginPage = currentUrl.contains("dbLogin", ignoreCase = true) ||
-                                currentUrl.contains("authserver", ignoreCase = true) ||
-                                currentUrl.contains("/cas/", ignoreCase = true)
+                            val loginPage = SilentRenewal.isLoginPage(currentUrl)
                             if (loginPage) {
                                 // 自动勾选「记住我」，延长统一认证会话的寿命
                                 runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
                                 view.postDelayed({
-                                    if (web === view) {
+                                    if (web === view && SilentRenewal.isLoginPage(view.url.orEmpty())) {
                                         runCatching { view.evaluateJavascript(REMEMBER_ME_SCRIPT, null) }
                                     }
-                                }, 900)
+                                }, 800)
                                 // 开启了自动登录：只在学校 HTTPS 统一认证登录页填充
                                 if (model.state.autoLogin && isAutoFillPage(currentUrl) && autoFillAttempts < 3) {
                                     val now = System.currentTimeMillis()
@@ -1755,50 +1898,49 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
                                         lastAutoFillUrl = currentUrl
                                         lastAutoFillAt = now
                                         autoFillAttempts++
-                                        val pageAtRequest = currentUrl
-                                        model.autoFillLogin { script ->
-                                            // 异步读取凭据期间页面可能已经跳走，确认还是同一个登录页再填
-                                            if (web === view && isAutoFillPage(view.url) && view.url == pageAtRequest) {
-                                                runCatching { view.evaluateJavascript(script, null) }
+                                        val runFill: () -> Unit = {
+                                            model.autoFillLogin { script ->
+                                                if (web === view && isAutoFillPage(view.url)) {
+                                                    runCatching { view.evaluateJavascript(script, null) }
+                                                }
                                             }
                                         }
+                                        runFill()
+                                        view.postDelayed({
+                                            if (web === view && isAutoFillPage(view.url)) {
+                                                // 若页面脚本晚于 onload 渲染输入框，短暂延迟后再补一次
+                                                runCatching {
+                                                    view.evaluateJavascript(
+                                                        "(function(){var p=document.querySelector('input[type=\"password\"],#password');return (p&&p.value)?'1':'0';})();",
+                                                    ) { result ->
+                                                        if (result != "\"1\"" && web === view && isAutoFillPage(view.url)) {
+                                                            runFill()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }, 650)
                                     }
                                 }
                             }
-                            val hasSession = !cookie.isNullOrBlank() && cookie.contains("JSESSIONID")
-                            val hasWafCookie = !cookie.isNullOrBlank() && cookie.contains("_WEU")
-                            // 登录页已离开、会话 Cookie 与 WAF Cookie 都齐了才算登录成功。
-                            cookieReady = !loginPage && hasSession && hasWafCookie
-                            // 还缺 _WEU 时，自动把课表页跑一遍，让它的 JS 生成这个 Cookie。
-                            if (loginPage || hasWafCookie) warmingUp = false
-                            if (!loginPage && hasSession && !hasWafCookie && !warmingUp) {
-                                warmingUp = true
-                                view.loadUrl(CTGU_WARMUP_URL)
-                            }
-                            // 自动登录模式下，Cookie 一就绪就自动完成登录并同步
-                            if (cookieReady && model.state.autoLogin && !submitted &&
-                                !model.state.storageProblem
-                            ) {
-                                if (model.state.busy) {
-                                    // 当前有别的操作在跑，过一会再试一次，别让自动登录静默失效
+                            evaluateCookieReady(view, currentUrl)
+                            if (!loginPage) {
+                                val snapshotCookie = readMergedCookie()
+                                val hasSession = !snapshotCookie.isNullOrBlank() && snapshotCookie.contains("JSESSIONID=")
+                                val hasWafCookie = !snapshotCookie.isNullOrBlank() && snapshotCookie.contains("_WEU=")
+                                if (hasSession && !hasWafCookie) {
                                     view.postDelayed({
-                                        if (web === view && cookieReady && !submitted &&
-                                            !model.state.busy && !model.state.storageProblem
-                                        ) {
-                                            submitted = true
-                                            val fresh = CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
-                                            if (!fresh.isNullOrBlank()) {
-                                                model.completeLogin(fresh)
-                                                onBack()
+                                        if (web === view) evaluateCookieReady(view, view.url ?: currentUrl)
+                                    }, 600)
+                                    view.postDelayed({
+                                        if (web === view) {
+                                            evaluateCookieReady(view, view.url ?: currentUrl)
+                                            if (!cookieReady && !warmingUp) {
+                                                warmingUp = true
+                                                view.loadUrl(CTGU_WARMUP_URL)
                                             }
                                         }
-                                    }, 1_500)
-                                } else {
-                                    submitted = true
-                                    if (!cookie.isNullOrBlank()) {
-                                        model.completeLogin(cookie)
-                                        onBack()
-                                    }
+                                    }, 1_400)
                                 }
                             }
                         }
@@ -1813,29 +1955,26 @@ private fun WebLoginScreen(model: SchoolViewModel, onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when {
-                        cookieReady -> "已检测到教务登录态，可以同步课表了。"
+                        cookieReady -> "已检测到教务登录态，可以继续同步课表。"
                         onLoginPage -> "请先在上方网页完成登录（统一身份认证 / 本地登录）。"
-                        else -> "正在加载教务页面…"
+                        else -> "正在等待教务校验脚本完成…"
                     },
                     fontSize = 12.5.sp,
                     color = if (cookieReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(
                     onClick = {
-                        CookieManager.getInstance().flush()
-                        val cookie = CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
-                        android.util.Log.i("CTGU", "bottom sync click, cookie=" + (cookie?.length ?: -1))
+                        val cookie = readMergedCookie()
+                        android.util.Log.i("CTGU", "bottom login submit click, cookie=" + (cookie?.length ?: -1))
                         if (!cookie.isNullOrBlank()) {
-                            submitted = true
-                            model.completeLogin(cookie)
-                            onBack()
+                            submitCookie(cookie)
                         }
                     },
                     enabled = cookieReady && !state.busy && !submitted,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Text(if (state.busy) "正在同步…" else "我已完成登录，同步课表", fontWeight = FontWeight.Bold)
+                    Text(if (state.busy) busyLabel else submitLabel, fontWeight = FontWeight.Bold)
                 }
             }
         }

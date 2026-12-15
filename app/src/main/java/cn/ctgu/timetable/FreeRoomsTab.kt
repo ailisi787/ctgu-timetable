@@ -72,6 +72,7 @@ internal fun FreeRoomsTab(
     onSelectBuilding: (String) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onRefresh: () -> Unit,
+    onRelogin: (() -> Unit)? = null,
     bottomBarPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -214,6 +215,18 @@ internal fun FreeRoomsTab(
                         .clickable(enabled = !loading) { onRefresh() }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
+                if (onRelogin != null) {
+                    Text(
+                        "重新登录",
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !loading) { onRelogin() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
 

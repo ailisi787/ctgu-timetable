@@ -55,4 +55,42 @@ class AutoLoginScriptTest {
         )
         assertEquals("JSESSIONID=new; _WEU=bbb; route=r1; EXTRA=1", merged)
     }
+
+    @Test fun mergeSetCookiesDeletesExpiredEntries() {
+        val merged = mergeSetCookies(
+            "JSESSIONID=old; _WEU=aaa; route=r1; TEMP=keep",
+            listOf(
+                "JSESSIONID=deleted; Path=/jwapp/; Max-Age=0",
+                "TEMP=; Path=/",
+                "_WEU=bbb; Max-Age=3600",
+            ),
+        )
+        assertEquals("_WEU=bbb; route=r1", merged)
+    }
+
+    @Test fun mergeCookieStringsPrefersOverrideWhileKeepingBaseKeys() {
+        val merged = mergeCookieStrings(
+            "route=node1; JSESSIONID=stale; EMAP_LANG=zh",
+            "JSESSIONID=fresh; _WEU=waf123",
+        )
+        assertEquals("route=node1; JSESSIONID=fresh; EMAP_LANG=zh; _WEU=waf123", merged)
+    }
+
+    @Test fun extractSetCookieHeadersIsCaseInsensitive() {
+        val headers = linkedMapOf<String?, List<String>>(
+            null to listOf("HTTP/1.1 200 OK"),
+            "Set-Cookie" to listOf("JSESSIONID=1; Path=/jwapp"),
+            "set-cookie" to listOf("_WEU=2; Path=/jwapp"),
+            "Content-Type" to listOf("text/html"),
+        )
+        assertEquals(listOf("JSESSIONID=1; Path=/jwapp", "_WEU=2; Path=/jwapp"), extractSetCookieHeaders(headers))
+    }
+
+    @Test fun looksLikeLoginHtmlDetectsAuthPagesOnly() {
+        assertTrue(looksLikeLoginHtml("<html><form action=\"https://ids.ctgu.edu.cn/authserver/login\">"))
+        assertTrue(looksLikeLoginHtml("<script>location='/jwapp/sys/yjsrzfwapp/dbLogin/main.do'</script>"))
+        assertTrue(looksLikeLoginHtml("<input name=\"username\"><input type=\"password\">"))
+        assertFalse(looksLikeLoginHtml("{\"code\":\"0\",\"datas\":{}}"))
+        assertFalse(looksLikeLoginHtml("<html><body><div>我的课表</div></body></html>"))
+    }
 }

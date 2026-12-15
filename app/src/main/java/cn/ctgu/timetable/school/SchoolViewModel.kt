@@ -54,6 +54,10 @@ data class SchoolUiState(
     val warmupUrl: String? = null,
     /** 用户点「重新登录」后，登录页自动打开教务网页，省一步点击。 */
     val openLoginWeb: Boolean = false,
+    /** 已登录态下的原地轻登录弹窗：保留课表、成绩、考试和空教室页面状态，不退出当前页。 */
+    val openRefreshLogin: Boolean = false,
+    /** 静默续期失败、需要用户手动重新登录时置位，便于在首页或工具页直接展示入口。 */
+    val sessionNeedsRelogin: Boolean = false,
     /** 可选：本机加密保存密码，自动填充学校登录页。 */
     val autoLogin: Boolean = false,
     val credentialsSaved: Boolean = false,
@@ -100,6 +104,8 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     // 空教室查询的请求序号：快速切日期/楼栋时只应用最后一次查询的结果
     private var roomRequestSeq = 0
     private var pendingBackup: TimetableBackup? = null
+    private enum class RetryTarget { SYNC, GRADES, EXAMS, ROOMS }
+    private val pendingRetryTargets = java.util.Collections.synchronizedSet(linkedSetOf<RetryTarget>())
     private val schedulePrefs = WeeklySync.prefs(application)
     private var observedResult = schedulePrefs.getLong("seen", 0)
     private val resultListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -167,18 +173,22 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     /** 内置网页登录成功后调用：只保存 Cookie，不接触密码。 */
     fun completeLogin(cookie: String) {
         if (state.busy || state.storageProblem) return
-        val fresh = CtguSession(cookie, ACCOUNT_LABEL)
+        val manager = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull()
+        val combined = mergeCookieStrings(cookie, SessionKeepAlive.readLiveJwxtCookie(manager))
+            .ifBlank { cookie }
+        val fresh = CtguSession(combined, ACCOUNT_LABEL)
         val ticket = epoch.current()
-        state = state.copy(busy = true, error = null, status = "登录成功，正在读取学期…")
+        state = state.copy(busy = true, error = null, sessionNeedsRelogin = false, openRefreshLogin = false, status = "登录成功，正在读取学期…")
         worker.execute {
             try {
                 // 不再用探测请求决定是否登录：刚登录时 WAF Cookie 可能还没就绪，
                 // 先保存会话进入主界面，同步失败会在主界面提示并自动重新预热。
-                val probe = SchoolApi(fresh)
+                val probe = api(ticket, fresh)
                 schoolTermId = runCatching { probe.currentTermId() }.getOrNull()
+                val committed = session?.takeIf { it.account == fresh.account } ?: fresh
                 epoch.commit(ticket) {
-                    vault.save(fresh)
-                    session = fresh
+                    vault.save(committed)
+                    session = committed
                 }
                 val existing = runCatching { store.load() }.getOrNull()
                 val rolledOver = existing != null && schoolTermId != null &&
@@ -187,14 +197,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     // 首次登录：还不知道校历，先让用户填写当前教学周，再同步。
                     val choice = currentTermChoice()
                     publish(ticket) {
-                        it.copy(busy = false, signedIn = true, vaultProblem = false,
+                        it.copy(busy = false, signedIn = true, vaultProblem = false, sessionNeedsRelogin = false,
                             semesters = buildTermChoices(),
                             termPrompt = choice?.let { c -> TermStartPrompt(c, suggestedWeek(c.semester)) },
                             status = "请填写当前教学周以完成首次同步。")
                     }
                 } else {
-                    publish(ticket) { it.copy(signedIn = true, vaultProblem = false, semesters = buildTermChoices()) }
-                    syncCurrentTerm(ticket, fresh, automatic = false, promptIfUnknown = false)
+                    publish(ticket) { it.copy(signedIn = true, vaultProblem = false, sessionNeedsRelogin = false, semesters = buildTermChoices()) }
+                    syncCurrentTerm(ticket, committed, automatic = false, promptIfUnknown = false)
                 }
                 // 重新登录后让预热页换一个与当前代号一致的新实例，
                 // 避免退出登录时被丢弃的 tick 让新 WebView 的回调一直被忽略。
@@ -210,8 +220,89 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** 会话失效后重新走网页登录：先清旧教务 Cookie，再打开登录网页，CAS 会自动回填登录态。 */
+    /**
+     * 已登录状态下完成页内轻登录：更新本地会话凭证并自动重试先前因过期中断的加载/同步，
+     * 全程不清除已打开的课表、成绩或空教室页面状态。
+     */
+    fun completeRefreshLogin(cookie: String) {
+        if (!state.signedIn || state.storageProblem) {
+            completeLogin(cookie)
+            return
+        }
+        val manager = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull()
+        val combined = mergeCookieStrings(cookie, SessionKeepAlive.readLiveJwxtCookie(manager))
+            .ifBlank { cookie }
+        val ticket = epoch.current()
+        state = state.copy(openRefreshLogin = false, sessionNeedsRelogin = false, error = null, status = "正在更新登录状态…")
+        worker.execute {
+            try {
+                val account = session?.account ?: runCatching { vault.load()?.account }.getOrNull() ?: ACCOUNT_LABEL
+                val fresh = CtguSession(combined, account)
+                epoch.commit(ticket) {
+                    vault.save(fresh)
+                    session = fresh
+                }
+                val term = runCatching { api(ticket, fresh).currentTermId() }.getOrNull()
+                if (term != null) schoolTermId = term
+                val retries = synchronized(pendingRetryTargets) {
+                    pendingRetryTargets.toList().also { pendingRetryTargets.clear() }
+                }
+                publish(ticket) { ui ->
+                    ui.copy(
+                        openRefreshLogin = false,
+                        sessionNeedsRelogin = false,
+                        error = null,
+                        gradesError = null,
+                        examsError = null,
+                        freeRoomsError = null,
+                        status = "教务登录已更新。",
+                    )
+                }
+                main.post {
+                    if (epoch.current() == ticket) {
+                        SessionKeepAlive.schedule(getApplication())
+                        warmupSession()
+                        if (RetryTarget.SYNC in retries) readCurrent(automatic = false)
+                        if (RetryTarget.GRADES in retries) loadGrades(force = true)
+                        if (RetryTarget.EXAMS in retries) loadExamTasks(force = true)
+                        if (RetryTarget.ROOMS in retries) loadCampusAndRooms(force = true)
+                    }
+                }
+            } catch (e: Exception) {
+                publish(ticket) {
+                    it.copy(
+                        openRefreshLogin = false,
+                        error = if (e is SchoolFailure) e.message else "登录状态更新失败，请重试。",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissRefreshLogin() {
+        pendingRetryTargets.clear()
+        if (state.openRefreshLogin) state = state.copy(openRefreshLogin = false)
+    }
+
+    /**
+     * 会话失效后重新登录：
+     * 已进入主界面且本地账本正常时，仅清理过期 jwxt Cookie 并在原地弹出轻登录窗口
+     * （保留 CAS SSO 以便免密/自动填充回跳，也不清本地课表与已加载页签）；
+     * 未登录或本地凭证异常时才回退到登录页。
+     */
     fun relogin() {
+        if (state.signedIn && !state.vaultProblem && !state.storageProblem) {
+            if (state.openRefreshLogin) return
+            val ticket = epoch.current()
+            worker.execute {
+                runCatching { clearCtguCookies(clearSso = false) }
+                publish(ticket) {
+                    if (!it.signedIn || it.vaultProblem || it.storageProblem) it
+                    else it.copy(openRefreshLogin = true, error = null)
+                }
+            }
+            return
+        }
         logoutInternal(clearCredentials = false, openWebAfter = true)
     }
 
@@ -290,6 +381,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun logoutInternal(clearCredentials: Boolean, openWebAfter: Boolean = false) {
         pendingBackup = null
+        pendingRetryTargets.clear()
         WeeklySync.cancel(getApplication())
         if (clearCredentials) SessionKeepAlive.cancel(getApplication())
         val ticket = epoch.invalidate()
@@ -307,7 +399,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(
             busy = true, signedIn = false,
             status = if (openWebAfter) "正在准备登录…" else "正在退出登录…",
-            error = null, syncNotice = null,
+            error = null, syncNotice = null, sessionNeedsRelogin = false, openRefreshLogin = false,
             businesses = emptyList(), backupPreview = null, syncReview = null, termPrompt = null,
             gradeReport = null, gradesLoading = false, gradesError = null,
             campuses = emptyList(), selectedCampusId = "", selectedBuildingId = "",
@@ -450,10 +542,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         worker.execute {
             try {
                 val active = requireSession(ticket)
-                val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { SchoolApi(it).semester(term) }
+                val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { api(ticket, it).semester(term) }
                 commitDownload(ticket, active, download, setCurrent = true)
             } catch (e: Exception) {
-                handleFailure(ticket, e)
+                handleFailure(ticket, e, RetryTarget.SYNC)
             }
         }
     }
@@ -479,7 +571,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         publish(ticket) { it.copy(status = "正在同步课表…") }
-        val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { SchoolApi(it).semester(term) }
+        val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { api(ticket, it).semester(term) }
         commitDownload(ticket, active, download, setCurrent = true)
     }
 
@@ -519,7 +611,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 val stored = runCatching { store.load() }.getOrNull()
                 // 学期探测也走静默续期：否则换学期当天会话过期时，会把旧学期当成当前学期同步
                 val liveTerm = try {
-                    retryAfterWarmup(ticket, CTGU_WARMUP_URL) { SchoolApi(it).currentTermIdStrict() }
+                    retryAfterWarmup(ticket, CTGU_WARMUP_URL) { api(ticket, it).currentTermIdStrict() }
                 } catch (e: SchoolSessionExpired) {
                     throw e
                 } catch (_: Exception) {
@@ -537,7 +629,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 syncCurrentTerm(ticket, active, automatic = automatic, promptIfUnknown = !automatic)
                 approve(ticket, null)
             } catch (e: Exception) {
-                handleFailure(ticket, e)
+                handleFailure(ticket, e, RetryTarget.SYNC)
             }
         }
     }
@@ -674,9 +766,55 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         return message.contains("安全校验") || message.contains("401") || message.contains("403")
     }
 
-    private fun liveCookie(): String? = runCatching {
-        android.webkit.CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
-    }.getOrNull()?.takeIf { it.isNotBlank() }
+    private fun liveCookie(): String? {
+        val manager = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull()
+        return SessionKeepAlive.readLiveJwxtCookie(manager)
+    }
+
+    private fun api(ticket: Long, s: CtguSession): SchoolApi = SchoolApi(
+        s,
+        HttpSchoolTransport(s.cookie) { headers ->
+            persistServerCookies(ticket, s, headers)
+        },
+    )
+
+    private fun persistServerCookies(ticket: Long, base: CtguSession, setCookieHeaders: List<String>) {
+        if (setCookieHeaders.isEmpty()) return
+        val manager = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull()
+        val current = session ?: base
+        val merged = SessionKeepAlive.applyServerCookies(manager, current.cookie, setCookieHeaders)
+        if (!merged.contains("JSESSIONID=") || merged == current.cookie) return
+        runCatching {
+            epoch.commit(ticket) {
+                val fresh = CtguSession(merged, current.account)
+                session = fresh
+                vault.save(fresh)
+            }
+        }
+    }
+
+    private fun saveSessionCookie(ticket: Long, account: String, cookie: String): CtguSession? {
+        if (!cookie.contains("JSESSIONID=")) return null
+        val merged = mergeCookieStrings(session?.cookie, cookie)
+        val current = session ?: runCatching { vault.load() }.getOrNull()
+        if (current != null && merged == current.cookie) {
+            publish(ticket) { if (it.sessionNeedsRelogin) it.copy(sessionNeedsRelogin = false) else it }
+            return current
+        }
+        return try {
+            // 用 epoch.commit 和「退出登录」串行化：退出后绝不会再把会话写回来
+            epoch.commit(ticket) {
+                val fresh = CtguSession(merged, account)
+                session = fresh
+                runCatching { vault.save(fresh) }
+                android.util.Log.i("CTGU", "adopted refreshed session (cookieLen=${merged.length})")
+                publish(ticket) { if (it.sessionNeedsRelogin) it.copy(sessionNeedsRelogin = false) else it }
+                fresh
+            }
+        } catch (_: SchoolFailure) {
+            null
+        }
+    }
 
     /**
      * 把 WebView 里最新的会话 Cookie 收进保险箱（静默重登后 JSESSIONID 会变化）。
@@ -686,21 +824,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private fun adoptLiveCookie(ticket: Long, requireWaf: Boolean = false): CtguSession? {
         val current = session ?: runCatching { vault.load() }.getOrNull() ?: return null
         val live = liveCookie()
-            ?.takeIf { it.contains("JSESSIONID") && (!requireWaf || it.contains("_WEU")) }
+            ?.takeIf { it.contains("JSESSIONID=") && (!requireWaf || it.contains("_WEU=")) }
             ?: return null
-        if (live == current.cookie) return current
-        return try {
-            // 用 epoch.commit 和「退出登录」串行化：退出后绝不会再把会话写回来
-            epoch.commit(ticket) {
-                val fresh = CtguSession(live, current.account)
-                session = fresh
-                runCatching { vault.save(fresh) }
-                android.util.Log.i("CTGU", "adopted refreshed session (cookieLen=${live.length})")
-                fresh
-            }
-        } catch (_: SchoolFailure) {
-            null
-        }
+        return saveSessionCookie(ticket, current.account, live)
     }
 
     /** 用候选 Cookie 真正请求一次需要登录的接口，确认会话是否可用。 */
@@ -714,14 +840,35 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * 会话过期时的无感续期：让隐藏的 WebView 重新打开教务模块页。
-     * 教务发现会话失效会跳到学校统一身份认证，而 CAS 仍认得 WebView 里保存的登录 Cookie，
-     * 于是自动回跳并下发新的 JSESSIONID —— 全程不需要用户再输密码。
-     * 只有 CAS 登录态本身也过期（登录表单真的被渲染出来）时才会失败。
+     * 会话过期时的无感续期：
+     * 1. 先尝试纯 HTTP CAS 静默回跳续签（毫秒级，不用唤醒 WebView，避免页面抖动）；
+     * 2. 若 CAS 需要页面脚本或自动填充凭据，再由隐藏 WebView 打开教务模块页 / dbLogin 完成续签。
+     * 只有确认既无法通过 SSO 回跳、也无法自动登录时才提示用户重新登录，绝不清空本地数据。
      */
     private fun renewSessionSilently(ticket: Long, warmupUrl: String, timeoutMs: Long = 35_000): Boolean {
         renewing = true
         return try {
+            val manager = runCatching { android.webkit.CookieManager.getInstance() }.getOrNull()
+            val baseCookie = session?.cookie ?: runCatching { vault.load()?.cookie }.getOrNull()
+            val account = session?.account ?: ACCOUNT_LABEL
+            val ssoCookie = SessionKeepAlive.tryRefreshFromSso(
+                manager = manager,
+                startUrl = warmupUrl,
+                existingJwxtCookie = baseCookie,
+            ) ?: if (warmupUrl != CTGU_WARMUP_URL) {
+                SessionKeepAlive.tryRefreshFromSso(
+                    manager = manager,
+                    startUrl = CTGU_WARMUP_URL,
+                    existingJwxtCookie = baseCookie,
+                )
+            } else null
+
+            if (!ssoCookie.isNullOrBlank() && verifySession(ssoCookie) == VerifyOutcome.OK) {
+                saveSessionCookie(ticket, account, ssoCookie)
+                android.util.Log.i("CTGU", "silent HTTP SSO re-login ok")
+                return true
+            }
+
             var outcome = runRenewal(ticket, warmupUrl, timeoutMs)
             if (outcome == RenewOutcome.NETWORK_ERROR) {
                 // 页面根本没加载出来（断网等），保留登录态，按网络错误处理
@@ -783,7 +930,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
      * 之前固定 sleep 4 秒，校园网慢时页面还没跑完 WAF 脚本就去重试，
      * 会一直 401/403，最后被误报成「登录已过期」。
      */
-    private fun waitForWarmup(ticket: Long, expectedGeneration: Long, timeoutMs: Long = 9_000): Boolean {
+    private fun waitForWarmup(ticket: Long, expectedGeneration: Long, timeoutMs: Long = 12_000): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             epoch.check(ticket)
@@ -855,10 +1002,10 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(gradesLoading = true, gradesError = null)
         worker.execute {
             try {
-                val report = retryAfterWarmup(ticket, CTGU_GRADE_WARMUP_URL) { SchoolApi(it).grades() }
-                publish(ticket) { it.copy(gradeReport = report, gradesLoading = false, gradesError = null) }
+                val report = retryAfterWarmup(ticket, CTGU_GRADE_WARMUP_URL) { api(ticket, it).grades() }
+                publish(ticket) { it.copy(gradeReport = report, gradesLoading = false, gradesError = null, sessionNeedsRelogin = false) }
             } catch (e: Exception) {
-                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e, RetryTarget.GRADES); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "成绩查询失败。"
                     else "暂时无法获取成绩，请稍后重试。"
                 publish(ticket) { it.copy(gradesLoading = false, gradesError = message) }
@@ -878,14 +1025,14 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val active = requireSession(ticket)
                 // 只拉一次全量教室清单，用于构建校区/教学楼；具体节次占用按楼栋再查
-                allRooms = retryAfterWarmup(ticket, CTGU_ROOM_WARMUP_URL) { SchoolApi(it).roomCatalog(date.toString()) }
+                allRooms = retryAfterWarmup(ticket, CTGU_ROOM_WARMUP_URL) { api(ticket, it).roomCatalog(date.toString()) }
                 matrixRooms = emptyList()
                 val hasBuilding = keepBuilding.isNotBlank() && seq == roomRequestSeq
                 publish(ticket) { ui ->
                     // 快速切日期时，旧的查询结果直接丢弃，只应用最后一次
                     if (seq != roomRequestSeq) ui
                     else applyRoomSelection(
-                        ui.copy(freeRoomsLoading = hasBuilding, freeRoomsError = null),
+                        ui.copy(freeRoomsLoading = hasBuilding, freeRoomsError = null, sessionNeedsRelogin = false),
                         date,
                     )
                 }
@@ -893,7 +1040,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     loadMatrix(ticket, active, date, keepBuilding, seq)
                 }
             } catch (e: Exception) {
-                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e, RetryTarget.ROOMS); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "空教室查询失败。"
                     else "暂时无法获取空教室，请稍后重试。"
                 publish(ticket) { ui ->
@@ -927,7 +1074,7 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 val active = requireSession(ticket)
                 loadMatrix(ticket, active, date, buildingId, seq)
             } catch (e: Exception) {
-                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e, RetryTarget.ROOMS); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "空教室查询失败。"
                     else "暂时无法获取空教室，请稍后重试。"
                 publish(ticket) { ui ->
@@ -950,15 +1097,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val roomBuildingId = parts.getOrNull(1).orEmpty()
         try {
             val rooms = retryAfterWarmup(ticket, CTGU_ROOM_WARMUP_URL) {
-                SchoolApi(it).roomMatrix(date.toString(), campusId, roomBuildingId)
+                api(ticket, it).roomMatrix(date.toString(), campusId, roomBuildingId)
             }
             if (seq == roomRequestSeq) matrixRooms = rooms
             publish(ticket) { ui ->
                 if (seq != roomRequestSeq) ui
-                else applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null), date)
+                else applyRoomSelection(ui.copy(freeRoomsLoading = false, freeRoomsError = null, sessionNeedsRelogin = false), date)
             }
         } catch (e: Exception) {
-            if (e is SchoolSessionExpired) { handleFailure(ticket, e); return }
+            if (e is SchoolSessionExpired) { handleFailure(ticket, e, RetryTarget.ROOMS); return }
             val message = if (e is SchoolFailure) e.message ?: "教室占用查询失败。"
                 else "暂时无法获取教室占用，请稍后重试。"
             publish(ticket) { ui ->
@@ -1049,17 +1196,17 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         state = state.copy(examsLoading = true, examsError = null)
         worker.execute {
             try {
-                val tasks = retryAfterWarmup(ticket, CTGU_EXAM_WARMUP_URL) { SchoolApi(it).exams(term) }
+                val tasks = retryAfterWarmup(ticket, CTGU_EXAM_WARMUP_URL) { api(ticket, it).exams(term) }
                 publish(ticket) { ui ->
                     // 查询期间切换了学期的话，不要把旧学期的考试写进新学期
                     if (ui.stored != null && ui.stored.download.semester.id != termId) {
                         ui.copy(examsLoading = false)
                     } else {
-                        ui.copy(examTasks = tasks, examsLoaded = true, examsLoading = false, examsError = null)
+                        ui.copy(examTasks = tasks, examsLoaded = true, examsLoading = false, examsError = null, sessionNeedsRelogin = false)
                     }
                 }
             } catch (e: Exception) {
-                if (e is SchoolSessionExpired) { handleFailure(ticket, e); return@execute }
+                if (e is SchoolSessionExpired) { handleFailure(ticket, e, RetryTarget.EXAMS); return@execute }
                 val message = if (e is SchoolFailure) e.message ?: "考试安排查询失败。"
                     else "暂时无法获取考试安排，请稍后重试。"
                 publish(ticket) { it.copy(examsLoading = false, examsError = message) }
@@ -1147,15 +1294,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     private fun requireSession(ticket: Long): CtguSession {
         epoch.check(ticket)
         val stored = session ?: vault.load() ?: throw SchoolFailure("请先登录教务。")
-        // Cookie 会随网页浏览不断增补（例如 WAF 的 _WEU），每次请求前都以 WebView 里的最新值为准。
-        val liveCookie = runCatching {
-            android.webkit.CookieManager.getInstance().getCookie(CTGU_COOKIE_URL)
-        }.getOrNull()
-        return if (!liveCookie.isNullOrBlank() && liveCookie.contains("JSESSIONID")) {
-            CtguSession(liveCookie, stored.account)
-        } else {
-            stored
+        // Cookie 会随网页浏览不断增补（例如 WAF 的 _WEU 与 / 域下认证键），合并 WebView 最新值且以实时值优先。
+        val live = liveCookie()
+        if (!live.isNullOrBlank() && live.contains("JSESSIONID=")) {
+            val merged = mergeCookieStrings(stored.cookie, live)
+            if (merged != stored.cookie) {
+                return CtguSession(merged, stored.account)
+            }
         }
+        return stored
     }
 
     private fun approve(ticket: Long, failure: String?) {
@@ -1165,33 +1312,49 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun handleFailure(ticket: Long, e: Exception) {
+    private fun handleFailure(ticket: Long, e: Exception, target: RetryTarget? = null) {
         android.util.Log.w("CTGU", "failure ${e.javaClass.simpleName}: ${e.message}")
         if (e is SchoolSessionExpired) {
-            if (state.autoLogin) {
-                // 开启了自动登录：直接打开登录网页，自动填充学号密码并登录
-                main.post { if (epoch.current() == ticket) relogin() }
-                return
-            }
-            // 不自动退出：静默续期已经尝试过，仍失败时保留本地课表与登录信息，
-            // 弹窗让用户决定是否重新登录。这样网络抖动 / 学校临时返回登录页
-            // 不会把用户直接踢回登录界面，本地课表也一直可用。
+            target?.let { pendingRetryTargets.add(it) }
+            val tabExpired = "教务登录已过期，请重新登录。"
             val message = "教务登录已过期，请重新登录。本地课表仍可使用。"
-            approve(ticket, message)
+            if (target == RetryTarget.SYNC || target == null) {
+                approve(ticket, message)
+            }
             publish(ticket) {
-                it.copy(busy = false, error = message, status = "登录已过期，本地课表可用。",
-                    gradesLoading = false, examsLoading = false, freeRoomsLoading = false)
+                it.copy(
+                    busy = if (target == RetryTarget.SYNC || target == null) false else it.busy,
+                    sessionNeedsRelogin = true,
+                    error = if (target == RetryTarget.SYNC || target == null) message else it.error,
+                    status = "登录已过期，本地课表可用。",
+                    gradesLoading = if (target == RetryTarget.GRADES) false else it.gradesLoading,
+                    gradesError = if (target == RetryTarget.GRADES) tabExpired else it.gradesError,
+                    examsLoading = if (target == RetryTarget.EXAMS) false else it.examsLoading,
+                    examsError = if (target == RetryTarget.EXAMS) tabExpired else it.examsError,
+                    freeRoomsLoading = if (target == RetryTarget.ROOMS) false else it.freeRoomsLoading,
+                    freeRoomsError = if (target == RetryTarget.ROOMS) tabExpired else it.freeRoomsError,
+                )
+            }
+            if (state.autoLogin && !state.openRefreshLogin) {
+                // 开启自动登录但静默续期仍受阻（如验证码）时，在原地弹出轻登录窗口，不再清数据退回登录页
+                main.post { if (epoch.current() == ticket && !state.openRefreshLogin) relogin() }
             }
             return
         }
         val message = if (e is SchoolFailure) e.message ?: "操作失败，请重试。"
             else "本次操作未完成，请重试。原有课表已保留。"
-        approve(ticket, message)
+        if (target == RetryTarget.SYNC || target == null) {
+            approve(ticket, message)
+        }
         val needsWarmup = message.contains("401") || message.contains("403") || message.contains("安全校验")
         val generation = if (needsWarmup) warmup.begin() else null
         publish(ticket) {
-            it.copy(busy = false, error = message, status = "本次操作失败，本地课表保留。",
-                warmupTick = generation?.let { g -> maxOf(g, it.warmupTick) } ?: it.warmupTick)
+            it.copy(
+                busy = if (target == RetryTarget.SYNC || target == null) false else it.busy,
+                error = message,
+                status = "本次操作失败，本地课表保留。",
+                warmupTick = generation?.let { g -> maxOf(g, it.warmupTick) } ?: it.warmupTick,
+            )
         }
     }
 
@@ -1260,15 +1423,26 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                 val local = viewed?.let { store.load(semesterKey(it.business.id, it.semester.id)) } ?: current
                 val choices = store.semesters()
                 val currentKey = store.currentKey()
-                session = vault.load()
-                val signedIn = session != null
+                val diskSession = runCatching { vault.load() }.getOrNull()
+                if (!renewing && !warmingUp && diskSession != null) {
+                    val cur = session
+                    session = if (cur != null && cur.account == diskSession.account && cur.cookie != diskSession.cookie) {
+                        CtguSession(mergeCookieStrings(cur.cookie, diskSession.cookie), cur.account)
+                    } else {
+                        diskSession
+                    }
+                }
+                val signedIn = (session ?: diskSession) != null
                 publish(ticket) { ui ->
                     val week = if (ui.preview?.semester == local?.download?.semester)
                         ui.preview?.week ?: 1 else local?.let { initialWeek(it.download.semester) } ?: 1
                     ui.copy(stored = local, preview = local?.week(week), signedIn = signedIn,
                         currentKey = currentKey, currentSuccessfulAt = current?.successfulAt,
                         semesters = mergeChoices(ui.semesters, choices), syncNotice = result to error,
-                        examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null)
+                        examTasks = if (error == null) emptyList() else ui.examTasks,
+                        examsLoaded = if (error == null) false else ui.examsLoaded,
+                        examsLoading = false,
+                        examsError = if (error == null) null else ui.examsError)
                 }
             } catch (_: Exception) {
                 publish(ticket) { it.copy(syncNotice = result to "本地课表读取失败，请重新打开应用。") }

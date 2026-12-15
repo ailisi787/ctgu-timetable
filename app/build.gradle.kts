@@ -13,8 +13,8 @@ android {
         applicationId = "cn.ctgu.timetable"
         minSdk = 26
         targetSdk = 37
-        versionCode = 37
-        versionName = "1.2.17"
+        versionCode = 38
+        versionName = "1.2.18"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
