@@ -221,6 +221,9 @@ fun TimetableHome(model: SchoolViewModel) {
                             submitLabel = "我已完成登录，继续加载",
                             busyLabel = "正在更新登录…",
                             onCompleteCookie = model::completeRefreshLogin,
+                            // 提交后由 completeRefreshLogin 自己收起面板；不能走 dismissRefreshLogin，
+                            // 它会清空待重试任务，导致登录完成后不再自动重试之前失败的操作。
+                            onSubmitted = {},
                         )
                     }
                 }
@@ -252,6 +255,7 @@ private fun SignedInWorkspace(
     var initialCourse by remember { mutableStateOf<SchoolCourse?>(null) }
     var detail by remember { mutableStateOf<SchoolCourse?>(null) }
     var homeworkWebOpen by remember { mutableStateOf(false) }
+    var adjustError by remember { mutableStateOf<String?>(null) }
 
     val state = model.state
     val semester = state.stored?.download?.semester
@@ -447,7 +451,7 @@ private fun SignedInWorkspace(
                                                             listOf(course.copy(date = date, start = start, end = end)),
                                                             course,
                                                             false,
-                                                        ) { }
+                                                        ) { failure -> if (failure != null) adjustError = failure }
                                                     }
                                                 },
                                                 onAddAt = { date, start, end ->
@@ -751,6 +755,16 @@ private fun SignedInWorkspace(
             )
         }
 
+        adjustError?.let { message ->
+            AlertDialog(
+                onDismissRequest = { adjustError = null },
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = { Text("调整未保存") },
+                text = { Text(message) },
+                confirmButton = { TextButton(onClick = { adjustError = null }) { Text("确认") } },
+            )
+        }
+
         state.backupPreview?.let { backup ->
             AlertDialog(
                 onDismissRequest = model::cancelRestore,
@@ -1022,7 +1036,15 @@ private fun TimetableTabContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!state.viewingCurrent) {
-                    Text(semester?.label.orEmpty(), fontSize = 11.sp, color = palette.accent, fontWeight = FontWeight.Medium)
+                    Text(
+                        semester?.label.orEmpty(),
+                        fontSize = 11.sp,
+                        color = palette.accent,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                 }
                 preview?.let {
                     val range = it.semester.range(it.week)
@@ -1043,6 +1065,8 @@ private fun TimetableTabContent(
                 Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                 fontSize = 11.sp,
                 color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -1057,9 +1081,12 @@ private fun TimetableTabContent(
             }
         } else {
             HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
-                state.stored?.week(page + 1)?.let { weekPreview ->
+                // 切到周数更少的学期时 Pager 可能短暂停在越界页，兜底避免 week() 的 require 抛异常
+                val stored = state.stored ?: return@HorizontalPager
+                val weekNumber = page + 1
+                if (weekNumber <= stored.download.semester.weekCount) {
                     WeekTimeline(
-                        preview = weekPreview,
+                        preview = stored.week(weekNumber),
                         now = now,
                         onCourse = onCourseClick,
                         onEdit = onCourseLongClick,
@@ -1114,7 +1141,9 @@ private fun SettingsPage(
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(20.dp)
+                // 手机端主内容只处理了状态栏；设置页隐藏了底部导航，需要自己让出系统导航栏
+                .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             FilledTonalButton(onClick = onBack) { Text("‹ 返回课表") }
@@ -1398,61 +1427,61 @@ private fun LoginPage(
                             Text("离线查看已保存课表", color = palette.textPrimary, fontWeight = FontWeight.Medium)
                         }
                     }
-                AutoLoginCard(model)
-                Text(
-                    "校外访问可能需要先连校园网或学校 WebVPN。",
-                    fontSize = 11.sp,
-                    color = palette.textMuted,
-                )
-                TextButton(onClick = onOpenHomework) {
-                    Text("只看雨课堂作业（不用登录教务）", fontSize = 12.sp, color = palette.textSecondary)
-                }
-                TextButton(
-                    onClick = { updateController.triggerCheck(manual = true) },
-                    enabled = !updateController.checking,
-                ) {
-                    val remote = updateController.availableUpdate
+                    AutoLoginCard(model)
                     Text(
-                        when {
-                            updateController.checking -> "正在检查新版本…"
-                            remote != null -> "发现新版本 v${remote.versionName} · 点击下载更新"
-                            else -> "当前版本 v${updateController.localVersionName} · 检查更新"
-                        },
-                        fontSize = 12.sp,
-                        color = if (remote != null) palette.accent else palette.textMuted,
+                        "校外访问可能需要先连校园网或学校 WebVPN。",
+                        fontSize = 11.sp,
+                        color = palette.textMuted,
                     )
-                }
-                if (state.vaultProblem) {
-                    TextButton(onClick = model::logout, enabled = !state.busy) { Text("重置登录") }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = palette.bgElevated,
-                    border = BorderStroke(0.6.dp, palette.borderSubtle),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    TextButton(onClick = onOpenHomework) {
+                        Text("只看雨课堂作业（不用登录教务）", fontSize = 12.sp, color = palette.textSecondary)
+                    }
+                    TextButton(
+                        onClick = { updateController.triggerCheck(manual = true) },
+                        enabled = !updateController.checking,
                     ) {
+                        val remote = updateController.availableUpdate
                         Text(
-                            "非官方第三方开源客户端说明",
+                            when {
+                                updateController.checking -> "正在检查新版本…"
+                                remote != null -> "发现新版本 v${remote.versionName} · 点击下载更新"
+                                else -> "当前版本 v${updateController.localVersionName} · 检查更新"
+                            },
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary,
+                            color = if (remote != null) palette.accent else palette.textMuted,
                         )
-                        Text(
-                            "• 本软件为个人学习开源工具，非三峡大学官方应用。\n" +
-                                "• 零中转服务器：课表直接从学校教务系统读取，Cookie 经 Android Keystore 加密存于本机。\n" +
-                                "• 课表、成绩及考场安排最终请以学校官方教务系统为准。",
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = palette.textSecondary,
-                        )
+                    }
+                    if (state.vaultProblem) {
+                        TextButton(onClick = model::logout, enabled = !state.busy) { Text("重置登录") }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.bgElevated,
+                        border = BorderStroke(0.6.dp, palette.borderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "非官方第三方开源客户端说明",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                "• 本软件为个人学习开源工具，非三峡大学官方应用。\n" +
+                                    "• 零中转服务器：课表直接从学校教务系统读取，Cookie 经 Android Keystore 加密存于本机。\n" +
+                                    "• 课表、成绩及考场安排最终请以学校官方教务系统为准。",
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = palette.textSecondary,
+                            )
+                        }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -1621,6 +1650,49 @@ private fun AutoLoginCard(model: SchoolViewModel) {
 }
 
 /**
+ * 单实例预热 WebView 的加载代次跟踪（只在主线程访问）。
+ * WebView 复用后，上一页被 stopLoading/loadUrl 打断时可能还会迟到 onPageFinished /
+ * onReceivedError；这些回调必须被忽略，不能记到新发起的 generation 上，
+ * 否则 WarmupTracker 的 generation 过滤形同虚设，会把被打断的旧页当成新页的结果。
+ */
+private class WarmupLoadState {
+    private var generation: Long = 0L
+    private var awaitingStart = false
+    private var staleCallbacksPossible = false
+    private var inFlight = false
+
+    /** 发起一次新的 loadUrl。 */
+    fun beginLoad(nextGeneration: Long) {
+        staleCallbacksPossible = inFlight
+        generation = nextGeneration
+        awaitingStart = true
+        inFlight = false
+    }
+
+    /** 返回 onPageStarted 应归属的 generation。 */
+    fun onStarted(): Long {
+        awaitingStart = false
+        inFlight = true
+        return generation
+    }
+
+    /** 返回 onPageFinished 应归属的 generation；null 表示是被打断旧页的迟到回调，应忽略。 */
+    fun onFinished(): Long? {
+        if (awaitingStart) return null
+        inFlight = false
+        return generation
+    }
+
+    /** 返回 onReceivedError 应归属的 generation；null 表示是被打断旧页的迟到回调，应忽略。 */
+    fun onFailed(): Long? {
+        if (awaitingStart && staleCallbacksPossible) return null
+        awaitingStart = false
+        inFlight = false
+        return generation
+    }
+}
+
+/**
  * 隐藏的会话预热 WebView：学校 WAF 的 _WEU Cookie 由课表页 JS 生成，
  * 每次启动或回到前台后悄悄加载一次课表页，保证后续接口调用不被 403。
  */
@@ -1639,6 +1711,7 @@ private fun SessionWarmer(
     var loadedGeneration by remember { mutableLongStateOf(-1L) }
     var silentFillAttempts by remember { mutableIntStateOf(0) }
     var lastFillUrl by remember { mutableStateOf("") }
+    val loadState = remember { WarmupLoadState() }
     val currentGeneration by rememberUpdatedState(generation)
     val currentAutoLogin by rememberUpdatedState(autoLogin)
     LaunchedEffect(generation, url) {
@@ -1646,9 +1719,10 @@ private fun SessionWarmer(
             loadedGeneration = generation
             silentFillAttempts = 0
             lastFillUrl = ""
-            web?.apply {
-                stopLoading()
-                loadUrl(url)
+            web?.let { view ->
+                loadState.beginLoad(generation)
+                view.stopLoading()
+                view.loadUrl(url)
             }
         }
     }
@@ -1675,12 +1749,13 @@ private fun SessionWarmer(
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                        onPageStarted(currentGeneration, url)
+                        onPageStarted(loadState.onStarted(), url)
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         CookieManager.getInstance().flush()
-                        val gen = currentGeneration
+                        // 被打断的旧页面迟到的 onPageFinished 直接忽略
+                        val gen = loadState.onFinished() ?: return
                         val finishedUrl = url.orEmpty()
                         val isLogin = SilentRenewal.isLoginPage(finishedUrl)
                         if (isLogin && web === view) {
@@ -1730,10 +1805,13 @@ private fun SessionWarmer(
                         error: android.webkit.WebResourceError,
                     ) {
                         // 主文档加载失败要单独通知：这是网络问题，不是登录失效
-                        if (request.isForMainFrame) onPageFailed(currentGeneration, request.url.toString())
+                        if (request.isForMainFrame) {
+                            loadState.onFailed()?.let { onPageFailed(it, request.url.toString()) }
+                        }
                     }
                 }
                 loadedGeneration = currentGeneration
+                loadState.beginLoad(currentGeneration)
                 loadUrl(url)
                 web = this
             }
@@ -1769,6 +1847,8 @@ private fun WebLoginScreen(
     submitLabel: String = "我已完成登录，同步课表",
     busyLabel: String = "正在同步…",
     onCompleteCookie: (String) -> Unit = model::completeLogin,
+    /** 提交登录成功后关闭登录页；默认与返回一致，轻登录场景由 ViewModel 自己收起面板。 */
+    onSubmitted: () -> Unit = onBack,
 ) {
     val state = model.state
     var web by remember { mutableStateOf<WebView?>(null) }
@@ -1792,7 +1872,7 @@ private fun WebLoginScreen(
         if (submitted || cookie.isBlank()) return
         submitted = true
         onCompleteCookie(cookie)
-        onBack()
+        onSubmitted()
     }
 
     fun evaluateCookieReady(view: WebView, url: String) {

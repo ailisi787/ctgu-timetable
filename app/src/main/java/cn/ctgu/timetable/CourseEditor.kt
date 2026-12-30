@@ -274,67 +274,71 @@ internal fun CourseEditor(semester: Semester, original: SchoolCourse?, busy: Boo
                         teacher, { teacher = it }, Modifier.fillMaxWidth(), enabled = !busy,
                         label = { Text("教师（选填）") }, singleLine = true,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = palette.bgSurface,
-                        border = BorderStroke(0.8.dp, palette.borderSubtle),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    // 课前提醒只对「自己添加的安排」生效（学校课程的本地修改不会触发提醒，
+                    // 见 CourseReminders 的 manual 过滤）；编辑学校课程时不再展示一个开了也没用的开关。
+                    if (original == null || original.manual) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.bgSurface,
+                            border = BorderStroke(0.8.dp, palette.borderSubtle),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().clickable(enabled = !busy) { setRemind(!remind) },
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        "课前提醒",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.textPrimary,
-                                    )
-                                    Text(
-                                        if (remind) "开始前 $remindMinutes 分钟发一条本地通知"
-                                        else "点这里打开课前提醒",
-                                        fontSize = 11.5.sp,
-                                        color = if (remind) palette.accent else palette.textMuted,
+                                Row(
+                                    Modifier.fillMaxWidth().clickable(enabled = !busy) { setRemind(!remind) },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            "课前提醒",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary,
+                                        )
+                                        Text(
+                                            if (remind) "开始前 $remindMinutes 分钟发一条本地通知"
+                                            else "点这里打开课前提醒",
+                                            fontSize = 11.5.sp,
+                                            color = if (remind) palette.accent else palette.textMuted,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = remind,
+                                        enabled = !busy,
+                                        onCheckedChange = { setRemind(it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = palette.accent,
+                                            checkedBorderColor = palette.accent,
+                                            uncheckedThumbColor = palette.textMuted,
+                                            uncheckedTrackColor = palette.bgElevated,
+                                            uncheckedBorderColor = palette.textMuted.copy(alpha = 0.55f),
+                                        ),
                                     )
                                 }
-                                Switch(
-                                    checked = remind,
-                                    enabled = !busy,
-                                    onCheckedChange = { setRemind(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = palette.accent,
-                                        checkedBorderColor = palette.accent,
-                                        uncheckedThumbColor = palette.textMuted,
-                                        uncheckedTrackColor = palette.bgElevated,
-                                        uncheckedBorderColor = palette.textMuted.copy(alpha = 0.55f),
-                                    ),
-                                )
-                            }
-                            if (remind) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf(5, 10, 15, 30, 60).forEach { minutes ->
-                                        val selected = remindMinutes == minutes
-                                        Surface(
-                                            shape = RoundedCornerShape(9.dp),
-                                            color = if (selected) palette.accent else palette.bgElevated,
-                                            border = if (selected) null else BorderStroke(0.7.dp, palette.borderSubtle),
-                                            modifier = Modifier.weight(1f).clickable(enabled = !busy) {
-                                                remindMinutes = minutes
-                                            },
-                                        ) {
-                                            Text(
-                                                "$minutes 分钟",
-                                                Modifier.padding(vertical = 7.dp),
-                                                textAlign = TextAlign.Center,
-                                                fontSize = 11.sp,
-                                                color = if (selected) Color.White else palette.textSecondary,
-                                            )
+                                if (remind) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(5, 10, 15, 30, 60).forEach { minutes ->
+                                            val selected = remindMinutes == minutes
+                                            Surface(
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = if (selected) palette.accent else palette.bgElevated,
+                                                border = if (selected) null else BorderStroke(0.7.dp, palette.borderSubtle),
+                                                modifier = Modifier.weight(1f).clickable(enabled = !busy) {
+                                                    remindMinutes = minutes
+                                                },
+                                            ) {
+                                                Text(
+                                                    "$minutes 分钟",
+                                                    Modifier.padding(vertical = 7.dp),
+                                                    textAlign = TextAlign.Center,
+                                                    fontSize = 11.sp,
+                                                    color = if (selected) Color.White else palette.textSecondary,
+                                                )
+                                            }
                                         }
                                     }
                                 }

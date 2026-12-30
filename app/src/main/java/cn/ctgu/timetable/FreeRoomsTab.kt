@@ -100,7 +100,7 @@ internal fun FreeRoomsTab(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -305,7 +305,10 @@ internal fun FreeRoomsTab(
                 ) {
                     Text("教室", fontSize = 11.sp, color = palette.textMuted, modifier = Modifier.width(112.dp))
                     Text("上午", fontSize = 11.sp, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    // 与 RoomRow 的 GroupDivider（7dp 两侧 padding + 0.6dp 竖线 = 14.6dp）同宽，保证表头与格子对齐
+                    Spacer(Modifier.width(14.6.dp))
                     Text("下午", fontSize = 11.sp, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(14.6.dp))
                     Text("晚上", fontSize = 11.sp, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = palette.borderSubtle)

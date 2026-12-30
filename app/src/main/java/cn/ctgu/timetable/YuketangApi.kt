@@ -31,7 +31,9 @@ internal class YuketangApi {
         val cookie = CookieManager.getInstance().getCookie(base) ?: ""
         if (cookie.isBlank()) throw SessionExpired()
         val courses = courses(cookie)
-        if (courses.isEmpty()) return SyncResult(emptyList(), emptySet())
+        // 空课程列表多半是接口异常（登录失效返回的是非数组，已在 courses() 里抛出）；
+        // 当成同步失败处理，避免 mergeHomework 把本地已有的雨课堂作业/考试全部清空。
+        if (courses.isEmpty()) throw IllegalStateException("没有获取到课程列表，请稍后重试")
         val pool = Executors.newFixedThreadPool(4)
         return try {
             val tasks = courses.map { course ->

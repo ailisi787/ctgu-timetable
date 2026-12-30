@@ -153,7 +153,8 @@ internal object SessionKeepAlive {
                     val preview = readSmallBodyPreview(conn)
                     if (!isAllowedHost(host, CTGU_HOST)) return null
                     if (SilentRenewal.isLoginPage(currentUrl) || looksLikeLoginHtml(preview)) return null
-                    // 若既没有走 CAS/ticket 也没有从服务器拿到 jwapp 页面的正常响应，避免盲目复用旧 Cookie。
+                    // 没有经过 CAS / ticket 回跳，说明这次请求并没有真正换发新会话，避免盲目复用旧 Cookie。
+                    if (!sawCasOrTicket) return null
                     val finalCookie = mergeCookieStrings(
                         mergeCookieStrings(existingJwxtCookie, readLiveJwxtCookie(manager)),
                         hostJar[CTGU_HOST],

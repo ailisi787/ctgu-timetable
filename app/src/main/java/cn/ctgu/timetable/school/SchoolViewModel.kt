@@ -269,10 +269,13 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             } catch (e: Exception) {
+                val message = if (e is SchoolFailure) e.message else "登录状态更新失败，请重试。"
                 publish(ticket) {
                     it.copy(
                         openRefreshLogin = false,
-                        error = if (e is SchoolFailure) e.message else "登录状态更新失败，请重试。",
+                        error = message,
+                        // 工作区没有 error 横幅，用提示弹窗把失败原因告诉用户
+                        notice = message,
                     )
                 }
             }
@@ -472,8 +475,15 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadSemesters() {
         if (state.busy || state.storageProblem) return
-        val choices = buildTermChoices()
-        state = state.copy(semesters = choices, notice = if (choices.isEmpty()) "暂时无法确定学期列表。" else null)
+        val ticket = epoch.current()
+        // buildTermChoices 会查询 Room，必须在工作线程执行，否则主线程异常会被 runCatching 吞掉，
+        // 导致已保存学期全部被当成「未保存」重建。
+        worker.execute {
+            val choices = buildTermChoices()
+            publish(ticket) {
+                it.copy(semesters = choices, notice = if (choices.isEmpty()) "暂时无法确定学期列表。" else null)
+            }
+        }
     }
 
     fun selectSemester(choice: SemesterChoice) {
@@ -550,36 +560,44 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun syncCurrentTerm(ticket: Long, active: CtguSession, automatic: Boolean, promptIfUnknown: Boolean) {
+    /** 返回是否真的完成了一次同步；只弹出「确定教学周」等提示时返回 false。 */
+    private fun syncCurrentTerm(ticket: Long, active: CtguSession, automatic: Boolean, promptIfUnknown: Boolean): Boolean {
         val current = runCatching { store.load() }.getOrNull()
         if (current == null && promptIfUnknown) {
             // 没有本地课表时不能瞎猜开学日，先让用户填写当前教学周
             val choice = currentTermChoice()
             if (choice == null) {
                 publish(ticket) { it.copy(busy = false, status = "请选择要同步的学期。") }
-                return
+                return false
             }
             publish(ticket) {
                 it.copy(busy = false, termPrompt = TermStartPrompt(choice, suggestedWeek(choice.semester)),
                     status = "请填写当前教学周以完成首次同步。")
             }
-            return
+            return false
         }
         val term = current?.download?.semester ?: currentTermChoice()?.semester
         if (term == null) {
             publish(ticket) { it.copy(busy = false, status = "请选择要同步的学期。") }
-            return
+            return false
         }
         publish(ticket) { it.copy(status = "正在同步课表…") }
         val download = retryAfterWarmup(ticket, CTGU_WARMUP_URL) { api(ticket, it).semester(term) }
-        commitDownload(ticket, active, download, setCurrent = true)
+        return commitDownload(ticket, active, download, setCurrent = true, preserveViewed = automatic)
     }
 
-    private fun commitDownload(ticket: Long, active: CtguSession, download: SemesterDownload, setCurrent: Boolean) {
+    /** 返回是否已经写入本地课表；需要用户核对调课时返回 false。 */
+    private fun commitDownload(
+        ticket: Long,
+        active: CtguSession,
+        download: SemesterDownload,
+        setCurrent: Boolean,
+        preserveViewed: Boolean = false,
+    ): Boolean {
         val review = store.previewSync(active.account, download)
         if (review != null) {
             publish(ticket) { it.copy(syncReview = review, busy = false, status = "请核对调课安排") }
-            return
+            return false
         }
         val stored = epoch.commit(ticket) {
             store.save(active.account, download, System.currentTimeMillis(), current = setCurrent)
@@ -588,14 +606,23 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         val currentKey = store.currentKey()
         WeeklySync.schedule(getApplication(), stored.successfulAt, ExistingWorkPolicy.REPLACE)
         publish(ticket) { current ->
+            // 自动同步当前学期时，如果用户正在浏览旧学期，不要把视图强行拉回当前学期
+            val keepViewed = preserveViewed && current.stored != null && !current.viewingCurrent
             val week = if (current.preview?.semester == download.semester) current.preview.week
             else initialWeek(download.semester)
-            current.copy(stored = stored, preview = stored.week(week), currentKey = currentKey,
+            current.copy(
+                stored = if (keepViewed) current.stored else stored,
+                preview = if (keepViewed) current.preview else stored.week(week),
+                currentKey = currentKey,
                 currentSuccessfulAt = stored.successfulAt, semesters = mergeChoices(choices, current.semesters),
                 businesses = listOf(download.business), busy = false,
-                examTasks = emptyList(), examsLoaded = false, examsLoading = false, examsError = null,
+                examTasks = if (keepViewed) current.examTasks else emptyList(),
+                examsLoaded = if (keepViewed) current.examsLoaded else false,
+                examsLoading = false,
+                examsError = if (keepViewed) current.examsError else null,
                 status = "同步成功 · ${download.semester.weekCount} 周，共 ${stored.effectiveCourses.size} 次课。")
         }
+        return true
     }
 
     // ---------------------------------------------------------------- 同步与浏览
@@ -626,8 +653,9 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     return@execute
                 }
-                syncCurrentTerm(ticket, active, automatic = automatic, promptIfUnknown = !automatic)
-                approve(ticket, null)
+                val synced = syncCurrentTerm(ticket, active, automatic = automatic, promptIfUnknown = !automatic)
+                // 只弹出了「确定教学周」或调课核对页时还没有真正同步，不能写成功结果
+                if (synced) approve(ticket, null)
             } catch (e: Exception) {
                 handleFailure(ticket, e, RetryTarget.SYNC)
             }
@@ -1187,14 +1215,18 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
         if (!state.signedIn || state.examsLoading) return
         if (!force && state.examsLoaded) return
         val ticket = epoch.current()
-        val term = state.stored?.download?.semester ?: currentTermChoice()?.semester
-        if (term == null) {
-            state = state.copy(examsError = "请先同步课表，确定学期后再查考试。")
-            return
-        }
-        val termId = term.id
+        val storedTerm = state.stored?.download?.semester
         state = state.copy(examsLoading = true, examsError = null)
         worker.execute {
+            // currentTermChoice 会查 Room，放到工作线程解析，避免主线程访问数据库
+            val term = storedTerm ?: currentTermChoice()?.semester
+            if (term == null) {
+                publish(ticket) {
+                    it.copy(examsLoading = false, examsError = "请先同步课表，确定学期后再查考试。")
+                }
+                return@execute
+            }
+            val termId = term.id
             try {
                 val tasks = retryAfterWarmup(ticket, CTGU_EXAM_WARMUP_URL) { api(ticket, it).exams(term) }
                 publish(ticket) { ui ->
@@ -1217,14 +1249,17 @@ class SchoolViewModel(application: Application) : AndroidViewModel(application) 
     // ---------------------------------------------------------------- 备份
 
     private fun backupTask(status: String, action: (Long, String) -> Unit) {
-        if (state.busy || !state.signedIn) return
+        // 备份/恢复只读写本机数据库，离线浏览（未登录）时也必须可用
+        if (state.busy) return
         val ticket = epoch.current()
         state = state.copy(busy = true, notice = null, status = status)
         worker.execute {
             try {
                 epoch.check(ticket)
-                val active = session ?: throw SchoolFailure("请先登录。")
-                action(ticket, active.account)
+                val account = session?.account
+                    ?: runCatching { vault.load()?.account }.getOrNull()
+                    ?: ACCOUNT_LABEL
+                action(ticket, account)
             } catch (e: Exception) {
                 publish(ticket) { it.copy(notice = if (e is SchoolFailure) e.message else
                     "无法完成文件操作，请检查文件位置和剩余空间后重试。原有课表已保留。") }

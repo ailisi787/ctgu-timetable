@@ -395,6 +395,8 @@ internal fun HomeworkTab(
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
                     color = if (loggedIn) palette.textPrimary else palette.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 TextButton(
                     onClick = {
@@ -580,7 +582,7 @@ internal fun HomeworkTab(
     // 清单视图
     Column(modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -595,6 +597,8 @@ internal fun HomeworkTab(
                     },
                     fontSize = 12.sp,
                     color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -606,10 +610,11 @@ internal fun HomeworkTab(
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(0.8.dp, palette.borderSubtle),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) { Text("打开雨课堂", fontSize = 12.sp) }
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {

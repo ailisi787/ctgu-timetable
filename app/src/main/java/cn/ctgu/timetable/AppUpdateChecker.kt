@@ -377,9 +377,14 @@ internal class AppUpdateController(
         private set
     var feedbackMessage by mutableStateOf<String?>(null)
         private set
+    // 自动检查进行中用户手动点了「检查更新」：等当前检查结束再补一次，不能静默丢弃（仅主线程读写）
+    private var pendingManualCheck = false
 
     fun triggerCheck(manual: Boolean) {
-        if (checking) return
+        if (checking) {
+            if (manual) pendingManualCheck = true
+            return
+        }
         // 手动检查必须重新请求：进程内缓存可能停在旧版本，导致看不到刚发布的新版
         checking = true
         AppUpdateChecker.executor.execute {
@@ -407,6 +412,10 @@ internal class AppUpdateController(
                             feedbackMessage = outcome.message
                         }
                     }
+                }
+                if (pendingManualCheck) {
+                    pendingManualCheck = false
+                    triggerCheck(manual = true)
                 }
             }
         }
