@@ -1,11 +1,11 @@
 {
-  "versionCode": 38,
-  "versionName": "1.2.18",
+  "versionCode": 39,
+  "versionName": "1.2.19",
   "minSupportedCode": 1,
   "forceUpdate": false,
   "apkSize": "1.71 MB",
-  "changelog": "1. 全新设计应用图标与内置圆形徽标：暖陶渐变卡面、三栏课程色块与墨色时钟徽章，并支持 Android 13+ 单色主题图标\n2. 修复教务会话过期直接被踢回登录页的问题：保留本地课表与已加载页签，支持原地轻登录并在完成后自动重试原请求\n3. 升级会话续签与保活逻辑：优先走毫秒级纯 HTTP CAS 回跳续签（完整追踪 ticket 回调与 Root/jwapp 双域 Cookie），后台轻触 CAS 顺延免登录窗口，所有接口回写 Set-Cookie，并复用单实例预热 WebView 与延迟采集 WAF 校验脚本",
-  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.18/ctgu-timetable-latest.apk",
-  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.18/ctgu-timetable-latest.apk",
+  "changelog": "1. 修复轻登录完成后未自动重试原请求的问题：登录成功后会自动继续之前失败的同步/成绩/考试/空教室加载\n2. 修复单实例预热 WebView 被中断旧页面的迟到回调误记到新一次预热/续期上的问题，慢网下续签更可靠\n3. 修复离线浏览模式下导出/恢复备份无反应、轻登录失败与拖动调课保存失败没有提示的问题\n4. 修复「获取学校学期」把已保存学期标成未保存、只弹教学周确认却提示同步成功、自动同步把旧学期视图拉回当前学期等问题\n5. 编辑学校课程时不再显示无效的「课前提醒」开关；雨课堂空课程列表按同步失败处理，避免清空本地作业；手动检查更新不再被自动检查吞掉\n6. 统一各页签头部边距，修正空教室表头与占用格错位、设置页底部被系统导航栏遮挡，长文本单行省略",
+  "apkUrl": "https://gh-proxy.com/https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.19/ctgu-timetable-latest.apk",
+  "githubApkUrl": "https://github.com/ailisi787/ctgu-timetable/releases/download/v1.2.19/ctgu-timetable-latest.apk",
   "releasePageUrl": "https://github.com/ailisi787/ctgu-timetable/releases/latest"
 }
